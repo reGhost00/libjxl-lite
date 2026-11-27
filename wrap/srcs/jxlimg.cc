@@ -366,8 +366,13 @@ static int32_t jxlw_file_source_tell(void* usd) {
     jxlw_file_source_t* src = (jxlw_file_source_t*)usd;
     if (src && INVALID_HANDLE_VALUE != src->hwnd) {
         LARGE_INTEGER pos1, pos2 = {};
-        if (SetFilePointerEx(src->hwnd, pos2, &pos1, FILE_CURRENT))
+        if (SetFilePointerEx(src->hwnd, pos2, &pos1, FILE_CURRENT)) [[likely]] {
+            if (pos1.QuadPart < 0 || INT32_MAX < pos1.QuadPart) [[unlikely]] {
+                g_last_status = JXLW_STATUS_ERR_OUT_OF_RANGE;
+                return -1;
+            }
             return (int32_t)(pos1.QuadPart & ~0u);
+        }
     }
     g_last_status = JXLW_STATUS_ERR_IO;
     return -1;
@@ -377,8 +382,13 @@ static int32_t jxlw_file_source_query(void* usd) {
     jxlw_file_source_t* src = (jxlw_file_source_t*)usd;
     if (src && INVALID_HANDLE_VALUE != src->hwnd) [[likely]] {
         LARGE_INTEGER sz;
-        if (GetFileSizeEx((HANDLE)src->hwnd, &sz)) [[likely]]
+        if (GetFileSizeEx((HANDLE)src->hwnd, &sz)) [[likely]] {
+            if (sz.QuadPart < 0 || INT32_MAX < sz.QuadPart) [[unlikely]] {
+                g_last_status = JXLW_STATUS_ERR_OUT_OF_RANGE;
+                return -1;
+            }
             return (int32_t)(sz.QuadPart & ~0u);
+        }
     }
     g_last_status = JXLW_STATUS_ERR_IO;
     return -1;
@@ -563,7 +573,7 @@ static int32_t jxlw_mem_source_write(const uint8_t* buff, uint32_t bytes, void* 
             return -1;
         }
         uint32_t need = src->pos + bytes;
-        if (need > src->size) {
+        if (need > src->size && UINT32_MAX - 15 > need) {
             need = jxlw_calc_align_size(need);
             uint8_t* grown = (uint8_t*)jxlw_realloc(src->buff, need);
             if (!grown) [[unlikely]] {
@@ -694,7 +704,7 @@ typedef struct _jxlw_reader {
  */
 
 static uint8_t* jxlw_reader_read_all(const jxlw_vfs_source_t* src, void* usd, uint32_t* size) {
-    if (!src->read) [[unlikely]] {
+    if (!(src && src->read)) [[unlikely]] {
         g_last_status = JXLW_STATUS_ERR_BAD_ARGUMENT;
         return NULL;
     }

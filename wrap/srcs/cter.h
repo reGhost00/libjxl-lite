@@ -3,8 +3,16 @@
 
 #include <stdbool.h>
 #include <stddef.h>
-#include <stdatomic.h>
 #include <stdint.h>
+
+#ifdef __cplusplus
+// C++ 没有 <stdatomic.h> 里面的那些类型名
+#include <atomic>
+typedef std::atomic<uint_fast32_t> cter_atomic_ref_t;
+#else
+#include <stdatomic.h>
+typedef atomic_uint_fast32_t cter_atomic_ref_t;
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -40,7 +48,7 @@ typedef struct _c_array {
     uint32_t len;
     uint32_t capacity;
     uint32_t element_size;
-    atomic_uint_fast32_t ref;
+    cter_atomic_ref_t ref;
 } c_array_t;
 
 #define c_array_append_val(array, value) c_array_append_vals((array), &(value), 1u)
@@ -76,7 +84,7 @@ typedef struct _c_byte_array {
     uint8_t* data;
     uint32_t len;
     uint32_t capacity;
-    atomic_uint_fast32_t ref;
+    cter_atomic_ref_t ref;
 } c_byte_array_t;
 
 typedef struct _c_bytes c_bytes_t;
@@ -174,7 +182,7 @@ typedef struct _c_ptr_array {
     uint32_t capacity;
     pfn_cter_func notify;
     void* usd;
-    atomic_uint_fast32_t ref;
+    cter_atomic_ref_t ref;
 } c_ptr_array_t;
 
 #define c_ptr_array_index(arr, idx) (arr->pdata[(idx)])

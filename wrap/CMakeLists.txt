@@ -32,7 +32,7 @@ target_include_directories(jxlw PRIVATE ${PROJECT_SOURCE_DIR})
 # target_link_libraries(jxlw PUBLIC jxl)
 target_link_libraries(jxlw PRIVATE jxl jpegli-static jxl_threads)
 
-
 if (JXLW_BUILD_WITH_TOOLS)
     add_subdirectory(tools)
 endif()
+
