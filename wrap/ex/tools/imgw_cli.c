@@ -46,7 +46,6 @@ static const char* app_codec_name(imgw_codec_format_e codec) {
     case IMGW_CODEC_FORMAT_QOI: return "qoi";
     case IMGW_CODEC_FORMAT_BMP: return "bmp";
     case IMGW_CODEC_FORMAT_TGA: return "tga";
-    case IMGW_CODEC_FORMAT_HDR: return "hdr";
     default: break;
     }
     return "unknown";
@@ -274,14 +273,20 @@ int main(int argc, char** argv) {
     }
 
     // 读进来
-    imgw_info_t info;
-    memset(&info, 0, sizeof(info));
     imgw_reader_t* rd = imgw_reader_new_from_path(opt.input);
     if (!rd) {
         printf("cannot read %s: %s\n", opt.input, imgw_get_status_string(imgw_get_last_error()));
         return -1;
     }
-    uint8_t* pixels = imgw_reader_unref_to_blob(rd, &info);
+    imgw_info_t info;
+    memset(&info, 0, sizeof(info));
+    if (!imgw_reader_query_info(rd, &info)) {
+        printf("cannot query info of %s: %s\n", opt.input, imgw_get_status_string(imgw_get_last_error()));
+        imgw_reader_free(rd);
+        return -1;
+    }
+    uint32_t size = 0;
+    uint8_t* pixels = imgw_reader_unref_to_blob(rd, &size);
     if (!pixels) {
         printf("cannot decode %s: %s\n", opt.input, imgw_get_status_string(imgw_get_last_error()));
         return -1;
@@ -291,7 +296,7 @@ int main(int argc, char** argv) {
     // 没有输出文件的时候弹框选一个
     if (!opt.have_output) {
         char default_path[APP_PATH_MAX];
-        app_make_default_output(opt.input, opt.codec, default_path, sizeof(default_path));
+        app_make_default_output(opt.input, info.codec, default_path, sizeof(default_path));
         char* path = app_ask_output(default_path);
         if (!path) {
             // 用户取消了
@@ -315,11 +320,20 @@ int main(int argc, char** argv) {
     }
 
     // 写出去
-    imgw_writer_args_t args = { 0 };
-    args.format = info.color;
-    args.codec = codec;
-    args.quality = opt.quality;
-    imgw_status_e st = imgw_write_to_path(opt.output, &args, info.width, info.height, pixels);
+    imgw_writer_t* wr = imgw_writer_new(codec);
+    if (!wr) {
+        printf("cannot create the writer: %s\n", imgw_get_status_string(imgw_get_last_error()));
+        imgw_free(pixels);
+        return -1;
+    }
+    imgw_writer_args_u args;
+    memset(&args, 0, sizeof(args));
+    args.input.quality = opt.quality;
+    args.input.width = info.width;
+    args.input.height = info.height;
+    args.input.channels = imgw_format_channels(info.color);
+    const imgw_status_e st = imgw_writer_write_with_path(wr, pixels, opt.output, &args);
+    imgw_writer_unref(wr);
     imgw_free(pixels);
     if (IMGW_STATUS_OK != st) {
         printf("cannot write %s: %s\n", opt.output, imgw_get_status_string(st));

@@ -7,13 +7,48 @@
 
 #pragma region misc
 #pragma region misc_log
-
+#ifdef JXLW_DEBUG
 #define jxlw_critical(message, ...) jxlw_log(JXLW_LOG_LEVEL_CRITICAL, message, ##__VA_ARGS__)
 #define jxlw_error(message, ...) jxlw_log(JXLW_LOG_LEVEL_ERROR, message, ##__VA_ARGS__)
 #define jxlw_warning(message, ...) jxlw_log(JXLW_LOG_LEVEL_WARNING, message, ##__VA_ARGS__)
 #define jxlw_info(message, ...) jxlw_log(JXLW_LOG_LEVEL_INFO, message, ##__VA_ARGS__)
 #define jxlw_debug(message, ...) jxlw_log(JXLW_LOG_LEVEL_DEBUG, message, ##__VA_ARGS__)
 
+#define jxlw_return_if_fail(expr) do {\
+    if (!(expr)) {\
+        jxlw_warning("%s: %s\n", __func__, #expr);\
+        return;\
+    }} while (0)
+
+#define jxlw_return_if_true(expr) do {\
+    if (expr) {\
+        jxlw_warning("%s: %s\n", __func__, #expr);\
+        return;\
+    }} while (0)
+
+#define jxlw_return_val_if_fail(expr, val) do {\
+    if (!(expr)) {\
+        jxlw_warning("%s: %s\n", __func__, #expr);\
+        return val;\
+    }} while (0)
+
+#define jxlw_return_val_if_true(expr, val) do {\
+    if (expr) {\
+        jxlw_warning("%s: %s\n", __func__, #expr);\
+        return val;\
+    }} while (0)
+
+#else
+#define jxlw_critical(message, ...) jxlw_log(JXLW_LOG_LEVEL_CRITICAL, message, ##__VA_ARGS__)
+#define jxlw_error(message, ...) jxlw_log(JXLW_LOG_LEVEL_ERROR, message, ##__VA_ARGS__)
+#define jxlw_warning(message, ...)
+#define jxlw_info(message, ...)
+#define jxlw_debug(message, ...)
+#define jxlw_return_if_fail(expr)
+#define jxlw_return_if_true(expr)
+#define jxlw_return_val_if_fail(expr, val)
+#define jxlw_return_val_if_true(expr, val)
+#endif
 void jxlw_log(jxlw_log_level_e level, const char* message, ...);
 
 #pragma endregion // misc_log

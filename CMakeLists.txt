@@ -15,6 +15,7 @@ option(JXLL_BUILD_WITH_WRAP_EX "build the extended image wrapper (wrap/ex)" ON)
 
 option(JXLW_USE_STD_CALL "codec export api use __stdcall on window" ON)
 option(JXLW_BUILD_WITH_TOOLS "build wrap tools" ON)
+
 option(IMGW_USE_STD_CALL "codec export api use __stdcall on window" ON)
 
 set(JPEGXL_ENABLE_SKCMS ON CACHE BOOL "" FORCE)

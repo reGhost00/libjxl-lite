@@ -5,8 +5,13 @@
  * does not have to care which codec is used underneath:
  *
  *   imgw_info_t info;
+ *   uint32_t size = 0;
  *   imgw_reader_t* rd = imgw_reader_new_from_path("a.png");
- *   uint8_t* pixels = imgw_reader_unref_to_blob(rd, &info);
+ *   if (!rd) {
+ *       fprintf(stderr, "cannot decode: %s\n", imgw_get_status_string(imgw_get_last_error()));
+ *       return -1;
+ *   }
+ *   uint8_t* pixels = imgw_reader_unref_to_blob(rd, &size);
  *   if (!pixels) {
  *       fprintf(stderr, "cannot decode: %s\n", imgw_get_status_string(imgw_get_last_error()));
  *       return -1;
@@ -16,9 +21,9 @@
  *
  * The reader is eager: the whole stream is decoded while the reader is
  * created, so a failure is reported by imgw_reader_new*() and not later.
- * The writer is eager in the other direction: the pixels are collected by
- * imgw_writer_add_frame() and the whole stream is encoded when the writer is
- * released, see imgw_writer_unref_to_*().
+ * The writer is the other way around: the pixels are given to the writer
+ * and the whole stream is encoded at once, see
+ * imgw_writer_write_with_blob() and imgw_writer_write_with_path().
  *
  * All the entry points are re-entrant with respect to different objects: two
  * readers (or two writers) may be used concurrently, but a single object must
@@ -73,7 +78,7 @@ IMGW_API void imgw_free(void* ptr);
 
 #pragma endregion // misc_alloc
 
-typedef enum _imgw_log_level {
+typedef enum _imgw_log_level : uint32_t {
     IMGW_LOG_LEVEL_CRITICAL,
     IMGW_LOG_LEVEL_ERROR,
     IMGW_LOG_LEVEL_WARNING,
@@ -89,7 +94,7 @@ IMGW_API void imgw_set_log_handler(pfn_imgw_log_handler handler, void* usd);
 
 #pragma endregion // misc_log
 #pragma region misc_vfs
-typedef enum _imgw_file_seek {
+typedef enum _imgw_file_seek : uint32_t {
     IMGW_FILE_SEEK_SET,
     IMGW_FILE_SEEK_CUR,
     IMGW_FILE_SEEK_END
@@ -118,7 +123,7 @@ typedef struct _imgw_vfs_source {
 
 #pragma endregion // misc_vfs
 
-typedef enum _imgw_status {
+typedef enum _imgw_status : uint32_t {
     IMGW_STATUS_OK,
     IMGW_STATUS_ERR_BAD_ARGUMENT,
     IMGW_STATUS_ERR_DECODE_FAILED,
@@ -134,7 +139,7 @@ typedef enum _imgw_status {
     IMGW_STATUS_CNT
 } imgw_status_e;
 
-typedef enum _imgw_color_format {
+typedef enum _imgw_color_format : uint32_t {
     IMGW_COLOR_FORMAT_GRAY,  // 1 channel
     IMGW_COLOR_FORMAT_GRAYA, // 2 channels
     IMGW_COLOR_FORMAT_RGB,   // 3 channels
@@ -142,7 +147,11 @@ typedef enum _imgw_color_format {
     IMGW_COLOR_FORMAT_CNT
 } imgw_color_format_e;
 
-typedef enum _imgw_codec_format {
+/** The number of channels of a color format: gray=1, gray+alpha=2, rgb=3,
+ *  rgb+alpha=4.  Zero when the format is not known. */
+IMGW_API uint32_t imgw_format_channels(imgw_color_format_e format);
+
+typedef enum _imgw_codec_format : uint32_t {
     IMGW_CODEC_FORMAT_UNKNOW,
     IMGW_CODEC_FORMAT_JPEG,
     IMGW_CODEC_FORMAT_JXL,
@@ -151,10 +160,6 @@ typedef enum _imgw_codec_format {
     // the formats of the fallback backend (stb_image)
     IMGW_CODEC_FORMAT_BMP,
     IMGW_CODEC_FORMAT_TGA,
-    IMGW_CODEC_FORMAT_GIF,
-    IMGW_CODEC_FORMAT_PSD,
-    IMGW_CODEC_FORMAT_PNM,
-    IMGW_CODEC_FORMAT_HDR,
     IMGW_CODEC_FORMAT_CNT
 } imgw_codec_format_e;
 
@@ -165,16 +170,43 @@ IMGW_API imgw_status_e imgw_get_last_error();
 IMGW_API const char* imgw_get_status_string(imgw_status_e status);
 
 /** The description of a decoded picture. */
-typedef struct _imgw_info {
-    imgw_color_format_e color; // the number of channels of the pixels
-    imgw_codec_format_e codec; // the format of the stream
-    uint32_t width, height;
-} imgw_info_t;
-
 #pragma endregion // misc
 #pragma region reader
 
 typedef struct _imgw_reader imgw_reader_t;
+
+typedef struct _imgw_info {
+    imgw_codec_format_e codec; // the format of the stream
+    imgw_color_format_e color; // the number of channels of the pixels
+    uint32_t width, height;
+} imgw_info_t;
+
+/** Same as imgw_reader_unref() but the reader is destroyed even when it is
+ *  still referenced somewhere else. */
+IMGW_API void imgw_reader_free(imgw_reader_t* rd);
+/** Same as imgw_reader_unref_to_blob() but the reader is destroyed even when
+ *  it is still referenced somewhere else. */
+IMGW_API uint8_t* imgw_reader_free_to_blob(imgw_reader_t* rd, uint32_t* size);
+/** Decrement the reference counter, destroys the reader when it reaches 0. */
+IMGW_API void imgw_reader_unref(imgw_reader_t* rd);
+/** Release the reader and give the decoded pixels to the caller.
+ *
+ * The returned buffer belongs to the caller, it has to be released with
+ * imgw_free().  NULL is returned when the picture could not be decoded.
+ *
+ * The pixels are given away even when the reader is still referenced
+ * somewhere else, in that case the other holders get a copy of the pixels.
+ */
+IMGW_API uint8_t* imgw_reader_unref_to_blob(imgw_reader_t* rd, uint32_t* size);
+
+/** Create a reader for one specific format.
+ *
+ * The stream is decoded completely before this function returns, a failure
+ * is reported here (see imgw_get_last_error()).
+ */
+IMGW_API imgw_reader_t* imgw_reader_new_jxlw(const imgw_vfs_source_t* src, void* usd);
+IMGW_API imgw_reader_t* imgw_reader_new_png(const imgw_vfs_source_t* src, void* usd);
+IMGW_API imgw_reader_t* imgw_reader_new_qoi(const imgw_vfs_source_t* src, void* usd);
 
 /** Create a reader on top of a user supplied VFS.
  *
@@ -184,6 +216,9 @@ typedef struct _imgw_reader imgw_reader_t;
  * callback is called when the stream has been read (the reader does not need
  * the source anymore, it is eager).
  *
+ * The format of the stream is detected, the first backend that understands
+ * it wins (jpeg, jpeg xl, png, qoi and everything stb_image understands).
+ *
  * Returns NULL on failure, see imgw_get_last_error().
  */
 IMGW_API imgw_reader_t* imgw_reader_new(const imgw_vfs_source_t* src, void* usd);
@@ -192,39 +227,21 @@ IMGW_API imgw_reader_t* imgw_reader_new_from_path(const char* path);
 /** Create a reader from a memory buffer.  The buffer is copied. */
 IMGW_API imgw_reader_t* imgw_reader_new_from_blob(const uint8_t* buff, uint32_t size);
 
-/** Fill `out` with the description of the decoded picture. */
-IMGW_API bool imgw_reader_get_info(imgw_reader_t* rd, imgw_info_t* out);
-/** Copy the pixels of the decoded picture, the caller has to release the
- *  buffer with imgw_free(). */
-IMGW_API uint8_t* imgw_reader_read(imgw_reader_t* rd, imgw_info_t* out);
-
-/** Decrement the reference counter, destroys the reader when it reaches 0. */
-IMGW_API void imgw_reader_unref(imgw_reader_t* rd);
-/** Increment the reference counter of the reader. */
 IMGW_API imgw_reader_t* imgw_reader_ref(imgw_reader_t* rd);
 
-/** Release the reader and give the decoded pixels to the caller.
- *
- * The returned buffer belongs to the caller, it has to be released with
- * imgw_free().  NULL is returned when the picture could not be decoded.
- *
- * The pixels are given away even when the reader is still referenced
- * somewhere else, in that case the other holders get an empty reader.
- */
-IMGW_API uint8_t* imgw_reader_unref_to_blob(imgw_reader_t* rd, imgw_info_t* out);
-/** Same as imgw_reader_unref_to_blob() but the reader is destroyed even when
- *  it is still referenced somewhere else. */
-IMGW_API uint8_t* imgw_reader_free_to_blob(imgw_reader_t* rd, imgw_info_t* out);
-/** Same as imgw_reader_unref() but the reader is destroyed even when it is
- *  still referenced somewhere else. */
-IMGW_API void imgw_reader_free(imgw_reader_t* rd);
+/** Fill `out` with the description of the decoded picture. */
+IMGW_API bool imgw_reader_query_info(imgw_reader_t* rd, imgw_info_t* out);
+/** Copy the pixels of the decoded picture, the caller has to release the
+ *  buffer with imgw_free(). */
+IMGW_API uint8_t* imgw_reader_read(imgw_reader_t* rd, uint32_t* size);
+
 
 #pragma endregion // reader
 #pragma region writer
 
 typedef struct _imgw_writer imgw_writer_t;
 
-typedef enum _imgw_writer_quality {
+typedef enum _imgw_writer_quality : uint32_t {
     IMGW_WRITER_QUALITY_LOSSLESS, // jpeg: equal to the highest
     IMGW_WRITER_QUALITY_LOWEST,
     IMGW_WRITER_QUALITY_LOW,
@@ -234,55 +251,51 @@ typedef enum _imgw_writer_quality {
     IMGW_WRITER_QUALITY_CNT
 } imgw_writer_quality_e;
 
-typedef struct _imgw_writer_args {
-    imgw_color_format_e format;  // the format of the pixels
-    imgw_codec_format_e codec;   // the format of the produced stream
+/** The description of the pixels given to the writer. */
+typedef struct _imgw_writer_args_input {
     imgw_writer_quality_e quality;
-} imgw_writer_args_t;
+    uint32_t width, height, channels;
+} imgw_writer_args_input_t;
 
-/** Create a writer.
- *
- * `args->format` is the format of the pixels given to
- * imgw_writer_add_frame(), `args->codec` is the format of the produced
- * stream.  JPEG only supports gray and rgb, so the alpha channel is dropped
- * when the target is JPEG.
- */
-IMGW_API imgw_writer_t* imgw_writer_new(const imgw_writer_args_t* args);
-/** Increment the reference counter of the writer. */
-IMGW_API imgw_writer_t* imgw_writer_ref(imgw_writer_t* wr);
+/** The description of the encoded stream. */
+typedef struct _imgw_writer_args_output {
+    uint32_t size, width, height;
+} imgw_writer_args_output_t;
+
+typedef union _imgw_writer_args {
+    imgw_writer_args_input_t input;
+    imgw_writer_args_output_t output;
+} imgw_writer_args_u;
+
+/** Same as imgw_writer_unref() but the writer is destroyed even when it is
+ *  still referenced somewhere else. */
+IMGW_API void imgw_writer_free(imgw_writer_t* wr);
 /** Release the writer, the collected frames are not encoded. */
 IMGW_API void imgw_writer_unref(imgw_writer_t* wr);
-
-/** Add a frame to the writer.
+/** Create a writer.
  *
- * The pixels are interleaved, the number of channels is given by the format
- * of the writer (see imgw_writer_args_t).  Only JPEG and the formats of the
- * fallback backend support one single frame, the other ones return
- * IMGW_STATUS_ERR_UNSUPPORTED when a second frame is added.
+ * `target` is the format of the produced stream, the format of the pixels
+ * is given by the `channels` field of imgw_writer_args_u::input.  JPEG only
+ * supports gray and rgb, so the alpha channel is dropped when the target is
+ * JPEG.
  */
-IMGW_API imgw_status_e imgw_writer_add_frame(imgw_writer_t* wr, uint32_t width, uint32_t height, const uint8_t* pixels);
+IMGW_API imgw_writer_t* imgw_writer_new(imgw_codec_format_e target);
+/** Increment the reference counter of the writer. */
+IMGW_API imgw_writer_t* imgw_writer_ref(imgw_writer_t* wr);
 
-/** Encode the collected frames, write them to `path` and release the writer.
- *
- * The writer is always destroyed, even when the encoding fails.
- */
-IMGW_API imgw_status_e imgw_writer_unref_to_path(imgw_writer_t* wr, const char* path);
-
-/** Encode the collected frames and release the writer.
+/** Encode the pixels and give the result to the caller.
  *
  * The returned buffer belongs to the caller, it has to be released with
- * imgw_free().  NULL is returned when the encoding failed.
- *
- * The encoding happens at the first call, the result is kept in the writer
- * and reused by the later calls, so an extra imgw_writer_ref() is needed to
- * call this function more than once.
+ * imgw_free().  NULL is returned when the encoding failed, the size of the
+ * result is written to `size`.
  */
-IMGW_API uint8_t* imgw_writer_unref_to_blob(imgw_writer_t* wr, uint32_t* size);
-
-/** Encode one picture and write it to `path`. */
-IMGW_API imgw_status_e imgw_write_to_path(const char* path, const imgw_writer_args_t* args, uint32_t width, uint32_t height, const uint8_t* pixels);
-/** Encode one picture, the returned buffer belongs to the caller. */
-IMGW_API uint8_t* imgw_write_to_blob(const imgw_writer_args_t* args, uint32_t width, uint32_t height, const uint8_t* pixels, uint32_t* size);
+IMGW_API uint8_t* imgw_writer_write_with_blob(imgw_writer_t* wr, const uint8_t* src, uint32_t* size, imgw_writer_args_u* args);
+/** Encode the pixels and write them into a file.
+ *
+ * The path is UTF-8 encoded.  Returns IMGW_STATUS_OK when the file was
+ * written.
+ */
+IMGW_API imgw_status_e imgw_writer_write_with_path(imgw_writer_t* wr, const uint8_t* src, const char* path, imgw_writer_args_u* args);
 
 #pragma endregion // writer
 #ifdef __cplusplus

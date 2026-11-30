@@ -55,10 +55,6 @@ static const char* imgw_codec_name(imgw_codec_format_e codec) {
     case IMGW_CODEC_FORMAT_QOI: return "qoi";
     case IMGW_CODEC_FORMAT_BMP: return "bmp";
     case IMGW_CODEC_FORMAT_TGA: return "tga";
-    case IMGW_CODEC_FORMAT_HDR: return "hdr";
-    case IMGW_CODEC_FORMAT_GIF: return "gif";
-    case IMGW_CODEC_FORMAT_PSD: return "psd";
-    case IMGW_CODEC_FORMAT_PNM: return "pnm";
     default: break;
     }
     return "unknown";
@@ -94,20 +90,66 @@ static uint8_t* make_pixels(uint32_t width, uint32_t height, uint32_t channels) 
     return pixels;
 }
 
-// 两个图片的最大通道差，灰度的图被展开成 rgb 的时候三个通道都是一样的
-static int max_diff(const uint8_t* src, uint32_t src_channels, const uint8_t* dst, uint32_t dst_channels, size_t count) {
+// 一个像素的颜色，灰度的图被展开的时候三个通道都是一样的
+static void get_pixel(const uint8_t* p, imgw_color_format_e format, int* r, int* g, int* b, int* a) {
+    switch (format) {
+    case IMGW_COLOR_FORMAT_GRAY: *r = *g = *b = p[0]; *a = 255; break;
+    case IMGW_COLOR_FORMAT_GRAYA: *r = *g = *b = p[0]; *a = p[1]; break;
+    case IMGW_COLOR_FORMAT_RGB: *r = p[0]; *g = p[1]; *b = p[2]; *a = 255; break;
+    case IMGW_COLOR_FORMAT_RGBA: *r = p[0]; *g = p[1]; *b = p[2]; *a = p[3]; break;
+    default: *r = *g = *b = *a = 0; break;
+    }
+}
+
+/**
+ * The biggest difference between the two pictures.
+ *
+ * The gray pictures are expanded to rgb, the pictures without an alpha
+ * channel are compared with an opaque alpha channel.
+ */
+static int max_diff(const uint8_t* src, imgw_color_format_e src_format, const uint8_t* dst, imgw_color_format_e dst_format, size_t count) {
+    const uint32_t src_channels = imgw_format_channels(src_format);
+    const uint32_t dst_channels = imgw_format_channels(dst_format);
     int diff = 0;
     for (size_t i = 0; i < count; i++) {
-        const uint8_t* s = src + i * src_channels;
+        int r = 0, g = 0, b = 0, a = 0;
+        get_pixel(src + i * src_channels, src_format, &r, &g, &b, &a);
         const uint8_t* d = dst + i * dst_channels;
+        const int expect[4] = { r, g, b, a };
         for (uint32_t c = 0; c < dst_channels; c++) {
-            const uint8_t sv = (1 == src_channels) ? s[0] : s[c];
-            const int delta = (int)sv - (int)d[c];
+            // 灰度的目标只有一个通道，比较的是灰度值
+            const int want = (1 == dst_channels) ? r : expect[c];
+            const int delta = want - (int)d[c];
             const int abs_delta = delta < 0 ? -delta : delta;
             if (abs_delta > diff) diff = abs_delta;
         }
     }
     return diff;
+}
+
+/**
+ * The color format of the picture after the round trip.
+ *
+ * Some of the formats cannot keep every color format: qoi only knows about
+ * rgb, the fallback backend always gives back rgb+alpha and jpeg drops the
+ * alpha channel.
+ */
+static imgw_color_format_e expected_color(imgw_codec_format_e codec, imgw_color_format_e color) {
+    switch (codec) {
+    case IMGW_CODEC_FORMAT_QOI:
+        if (IMGW_COLOR_FORMAT_GRAY == color) return IMGW_COLOR_FORMAT_RGB;
+        if (IMGW_COLOR_FORMAT_GRAYA == color) return IMGW_COLOR_FORMAT_RGBA;
+        return color;
+    case IMGW_CODEC_FORMAT_BMP:
+    case IMGW_CODEC_FORMAT_TGA:
+        return IMGW_COLOR_FORMAT_RGBA;
+    case IMGW_CODEC_FORMAT_JPEG:
+        if (IMGW_COLOR_FORMAT_RGBA == color) return IMGW_COLOR_FORMAT_RGB;
+        if (IMGW_COLOR_FORMAT_GRAYA == color) return IMGW_COLOR_FORMAT_GRAY;
+        return color;
+    default: break;
+    }
+    return color;
 }
 #pragma endregion // misc
 #pragma region roundtrip
@@ -117,19 +159,28 @@ static int max_diff(const uint8_t* src, uint32_t src_channels, const uint8_t* ds
  */
 static void test_roundtrip(const char* name, imgw_codec_format_e codec, imgw_color_format_e color, int tolerance) {
     const uint32_t width = 64, height = 48;
-    const uint32_t channels = 1 + (uint32_t)color;
+    const uint32_t channels = imgw_format_channels(color);
     uint8_t* pixels = make_pixels(width, height, channels);
     CHECK(pixels != NULL, "%s: cannot create the picture", name);
     if (!pixels) return;
 
-    imgw_writer_args_t args = { 0 };
-    args.format = color;
-    args.codec = codec;
-    args.quality = IMGW_WRITER_QUALITY_DEFAULT;
+    imgw_writer_t* wr = imgw_writer_new(codec);
+    CHECK(wr != NULL, "%s: cannot create the writer: %s", name, imgw_get_status_string(imgw_get_last_error()));
+    if (!wr) {
+        free(pixels);
+        return;
+    }
+    imgw_writer_args_u args;
+    memset(&args, 0, sizeof(args));
+    args.input.quality = IMGW_WRITER_QUALITY_DEFAULT;
+    args.input.width = width;
+    args.input.height = height;
+    args.input.channels = channels;
 
     uint32_t size = 0;
-    uint8_t* blob = imgw_write_to_blob(&args, width, height, pixels, &size);
+    uint8_t* blob = imgw_writer_write_with_blob(wr, pixels, &size, &args);
     CHECK(blob != NULL && 0 < size, "%s: cannot encode the picture: %s", name, imgw_get_status_string(imgw_get_last_error()));
+    imgw_writer_unref(wr);
     if (!blob) {
         free(pixels);
         return;
@@ -144,13 +195,12 @@ static void test_roundtrip(const char* name, imgw_codec_format_e codec, imgw_col
         free(pixels);
         return;
     }
+    CHECK(imgw_reader_query_info(rd, &info), "%s: cannot read the info", name);
 
-    // qoi 只有 rgb 和 rgba，灰度的图会被解成 rgb
-    const imgw_color_format_e expected = (IMGW_CODEC_FORMAT_QOI == codec && IMGW_COLOR_FORMAT_RGB != color && IMGW_COLOR_FORMAT_RGBA != color)
-                                             ? IMGW_COLOR_FORMAT_RGB
-                                             : color;
+    const imgw_color_format_e expected = expected_color(codec, color);
 
-    uint8_t* decoded = imgw_reader_unref_to_blob(rd, &info);
+    uint32_t psize = 0;
+    uint8_t* decoded = imgw_reader_unref_to_blob(rd, &psize);
     CHECK(decoded != NULL, "%s: cannot read the pixels", name);
     CHECK(info.width == width, "%s: wrong width: %u", name, info.width);
     CHECK(info.height == height, "%s: wrong height: %u", name, info.height);
@@ -158,9 +208,9 @@ static void test_roundtrip(const char* name, imgw_codec_format_e codec, imgw_col
     CHECK(info.color == expected, "%s: wrong color format: %s (expected %s)", name, imgw_color_name(info.color), imgw_color_name(expected));
 
     if (decoded) {
-        // 负的容差表示不比较像素（hdr 是浮点的，读回来的时候会被转换成 8 位）
+        // 负的容差表示不比较像素
         if (0 <= tolerance) {
-            const int diff = max_diff(pixels, channels, decoded, 1 + (uint32_t)expected, (size_t)width * height);
+            const int diff = max_diff(pixels, color, decoded, expected, (size_t)width * height);
             CHECK(diff <= tolerance, "%s: the pixels are different: %d (max %d)", name, diff, tolerance);
             printf("%s: %ux%u %s %u bytes, the max difference is %d\n", name, info.width, info.height, imgw_color_name(info.color), size, diff);
         }
@@ -182,25 +232,37 @@ static void test_file(const char* name, imgw_codec_format_e codec, int tolerance
     CHECK(pixels != NULL, "%s: cannot create the picture", name);
     if (!pixels) return;
 
-    imgw_writer_args_t args = { 0 };
-    args.format = IMGW_COLOR_FORMAT_RGB;
-    args.codec = codec;
-    args.quality = IMGW_WRITER_QUALITY_DEFAULT;
+    imgw_writer_t* wr = imgw_writer_new(codec);
+    CHECK(wr != NULL, "%s: cannot create the writer", name);
+    if (!wr) {
+        free(pixels);
+        return;
+    }
+    imgw_writer_args_u args;
+    memset(&args, 0, sizeof(args));
+    args.input.quality = IMGW_WRITER_QUALITY_DEFAULT;
+    args.input.width = width;
+    args.input.height = height;
+    args.input.channels = 3;
 
     const char* path = "imgw_test_tmp.bin";
-    imgw_status_e st = imgw_write_to_path(path, &args, width, height, pixels);
+    const imgw_status_e st = imgw_writer_write_with_path(wr, pixels, path, &args);
     CHECK(IMGW_STATUS_OK == st, "%s: cannot write the file: %s", name, imgw_get_status_string(st));
+    imgw_writer_unref(wr);
 
     imgw_info_t info;
     memset(&info, 0, sizeof(info));
     imgw_reader_t* rd = imgw_reader_new_from_path(path);
     CHECK(rd != NULL, "%s: cannot read the file: %s", name, imgw_get_status_string(imgw_get_last_error()));
     if (rd) {
-        uint8_t* decoded = imgw_reader_unref_to_blob(rd, &info);
-        CHECK(decoded != NULL, "%s: cannot read the pixels of the file", name);
+        // 先问信息，reader 在 unref 之后就不能用了
+        CHECK(imgw_reader_query_info(rd, &info), "%s: cannot read the info of the file", name);
         CHECK(info.width == width && info.height == height, "%s: wrong size: %ux%u", name, info.width, info.height);
+        uint32_t psize = 0;
+        uint8_t* decoded = imgw_reader_unref_to_blob(rd, &psize);
+        CHECK(decoded != NULL, "%s: cannot read the pixels of the file", name);
         if (decoded) {
-            const int diff = max_diff(pixels, 3, decoded, 3, (size_t)width * height);
+            const int diff = max_diff(pixels, IMGW_COLOR_FORMAT_RGB, decoded, info.color, (size_t)width * height);
             CHECK(diff <= tolerance, "%s: the pixels of the file are different: %d (max %d)", name, diff, tolerance);
             imgw_free(decoded);
         }
@@ -250,7 +312,8 @@ static void test_broken(void) {
     // 参数不对
     CHECK(!imgw_reader_new_from_blob(NULL, 0), "broken: a null buffer was accepted");
     CHECK(!imgw_reader_new_from_path(NULL), "broken: a null path was accepted");
-    CHECK(!imgw_writer_new(NULL), "broken: a null writer argument was accepted");
+    CHECK(!imgw_writer_new(IMGW_CODEC_FORMAT_UNKNOW), "broken: an unknown writer format was accepted");
+    CHECK(!imgw_writer_new(IMGW_CODEC_FORMAT_CNT), "broken: an invalid writer format was accepted");
 }
 
 /**
@@ -261,11 +324,22 @@ static void test_read_only(void) {
     uint8_t* pixels = make_pixels(width, height, 3);
     if (!pixels) return;
 
-    imgw_writer_args_t args = { 0 };
-    args.format = IMGW_COLOR_FORMAT_RGB;
-    args.codec = IMGW_CODEC_FORMAT_PNG;
+    imgw_writer_t* wr = imgw_writer_new(IMGW_CODEC_FORMAT_PNG);
+    CHECK(wr != NULL, "read only: cannot create the writer");
+    if (!wr) {
+        free(pixels);
+        return;
+    }
+    imgw_writer_args_u args;
+    memset(&args, 0, sizeof(args));
+    args.input.quality = IMGW_WRITER_QUALITY_DEFAULT;
+    args.input.width = width;
+    args.input.height = height;
+    args.input.channels = 3;
+
     uint32_t size = 0;
-    uint8_t* blob = imgw_write_to_blob(&args, width, height, pixels, &size);
+    uint8_t* blob = imgw_writer_write_with_blob(wr, pixels, &size, &args);
+    imgw_writer_unref(wr);
     CHECK(blob != NULL, "read only: cannot encode");
     if (!blob) {
         free(pixels);
@@ -279,7 +353,8 @@ static void test_read_only(void) {
     if (rd) {
         imgw_info_t info;
         memset(&info, 0, sizeof(info));
-        uint8_t* decoded = imgw_reader_unref_to_blob(rd, &info);
+        uint32_t psize = 0;
+        uint8_t* decoded = imgw_reader_unref_to_blob(rd, &psize);
         CHECK(decoded != NULL, "read only: cannot read the pixels");
         if (decoded) imgw_free(decoded);
     }
@@ -327,11 +402,22 @@ static void test_vfs(void) {
     uint8_t* pixels = make_pixels(width, height, 3);
     if (!pixels) return;
 
-    imgw_writer_args_t args = { 0 };
-    args.format = IMGW_COLOR_FORMAT_RGB;
-    args.codec = IMGW_CODEC_FORMAT_PNG;
+    imgw_writer_t* wr = imgw_writer_new(IMGW_CODEC_FORMAT_PNG);
+    CHECK(wr != NULL, "vfs: cannot create the writer");
+    if (!wr) {
+        free(pixels);
+        return;
+    }
+    imgw_writer_args_u args;
+    memset(&args, 0, sizeof(args));
+    args.input.quality = IMGW_WRITER_QUALITY_DEFAULT;
+    args.input.width = width;
+    args.input.height = height;
+    args.input.channels = 3;
+
     uint32_t size = 0;
-    uint8_t* blob = imgw_write_to_blob(&args, width, height, pixels, &size);
+    uint8_t* blob = imgw_writer_write_with_blob(wr, pixels, &size, &args);
+    imgw_writer_unref(wr);
     CHECK(blob != NULL, "vfs: cannot encode");
     if (!blob) {
         free(pixels);
@@ -349,9 +435,12 @@ static void test_vfs(void) {
     imgw_reader_t* rd = imgw_reader_new(&vs, &src);
     CHECK(rd != NULL, "vfs: cannot decode: %s", imgw_get_status_string(imgw_get_last_error()));
     if (rd) {
-        uint8_t* decoded = imgw_reader_unref_to_blob(rd, &info);
-        CHECK(decoded != NULL, "vfs: cannot read the pixels");
+        // 先问信息，reader 在 unref 之后就不能用了
+        CHECK(imgw_reader_query_info(rd, &info), "vfs: cannot read the info");
         CHECK(info.width == width && info.height == height, "vfs: wrong size: %ux%u", info.width, info.height);
+        uint32_t psize = 0;
+        uint8_t* decoded = imgw_reader_unref_to_blob(rd, &psize);
+        CHECK(decoded != NULL, "vfs: cannot read the pixels");
         if (decoded) {
             CHECK(0 == memcmp(pixels, decoded, (size_t)width * height * 3), "vfs: the pixels are different");
             imgw_free(decoded);
@@ -366,6 +455,21 @@ static void test_vfs(void) {
 #pragma endregion // vfs
 
 #pragma region api
+// 一个可以 seek 的内存源，用来测试那些只认一种格式的 reader
+typedef struct _test_mem_source {
+    const uint8_t* data;
+    uint32_t size, pos;
+} test_mem_source_t;
+
+static int32_t test_mem_read(uint8_t* buff, uint32_t bytes, void* usd) {
+    test_mem_source_t* src = (test_mem_source_t*)usd;
+    if (!src || !src->data) return -1;
+    if (bytes > src->size - src->pos) bytes = src->size - src->pos;
+    memcpy(buff, src->data + src->pos, bytes);
+    src->pos += bytes;
+    return (int32_t)bytes;
+}
+
 /**
  * 一些接口的边界情况。
  */
@@ -377,41 +481,82 @@ static void test_api(void) {
     CHECK(IMGW_STATUS_ERR_UNKNOW_FORMAT == imgw_get_last_error(), "api: the garbage is not reported as an unknown format");
     if (rd) imgw_reader_unref(rd);
 
-    // jpeg 只有一张图
+    // 每一个格式都要有自己的 reader
     const uint32_t width = 16, height = 16;
     uint8_t* pixels = make_pixels(width, height, 3);
     if (!pixels) return;
-    imgw_writer_args_t args = { 0 };
-    args.format = IMGW_COLOR_FORMAT_RGB;
-    args.codec = IMGW_CODEC_FORMAT_JPEG;
-    imgw_writer_t* wr = imgw_writer_new(&args);
-    CHECK(wr != NULL, "api: cannot create the writer");
-    if (wr) {
-        CHECK(IMGW_STATUS_OK == imgw_writer_add_frame(wr, width, height, pixels), "api: cannot add the first frame");
-        CHECK(IMGW_STATUS_ERR_UNSUPPORTED == imgw_writer_add_frame(wr, width, height, pixels),
-              "api: the second frame of a jpeg is not reported as unsupported");
+
+    imgw_writer_args_u args;
+    memset(&args, 0, sizeof(args));
+    args.input.quality = IMGW_WRITER_QUALITY_DEFAULT;
+    args.input.width = width;
+    args.input.height = height;
+    args.input.channels = 3;
+
+    struct {
+        imgw_codec_format_e codec;
+        imgw_reader_t* (*create)(const imgw_vfs_source_t*, void*);
+    } cases[] = {
+        { IMGW_CODEC_FORMAT_PNG, imgw_reader_new_png },
+        { IMGW_CODEC_FORMAT_QOI, imgw_reader_new_qoi },
+        { IMGW_CODEC_FORMAT_JPEG, imgw_reader_new_jxlw },
+        { IMGW_CODEC_FORMAT_JXL, imgw_reader_new_jxlw },
+    };
+    for (uint32_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        imgw_writer_t* wr = imgw_writer_new(cases[i].codec);
+        CHECK(wr != NULL, "api: cannot create the writer of %s", imgw_codec_name(cases[i].codec));
+        if (!wr) continue;
         uint32_t size = 0;
-        uint8_t* blob = imgw_writer_unref_to_blob(wr, &size);
-        CHECK(blob != NULL && 0 < size, "api: cannot encode the picture");
-        if (blob) imgw_free(blob);
+        uint8_t* blob = imgw_writer_write_with_blob(wr, pixels, &size, &args);
+        imgw_writer_unref(wr);
+        CHECK(blob != NULL && 0 < size, "api: cannot encode %s", imgw_codec_name(cases[i].codec));
+        if (!blob) continue;
+
+        // 什么格式都能读的 reader
+        imgw_reader_t* rd2 = imgw_reader_new_from_blob(blob, size);
+        CHECK(rd2 != NULL, "api: cannot decode %s", imgw_codec_name(cases[i].codec));
+        if (rd2) {
+            imgw_info_t info;
+            memset(&info, 0, sizeof(info));
+            CHECK(imgw_reader_query_info(rd2, &info), "api: cannot read the info of %s", imgw_codec_name(cases[i].codec));
+            CHECK(info.codec == cases[i].codec, "api: wrong codec: %s", imgw_codec_name(info.codec));
+            CHECK(info.width == width && info.height == height, "api: wrong size: %ux%u", info.width, info.height);
+            uint32_t psize = 0;
+            uint8_t* decoded = imgw_reader_unref_to_blob(rd2, &psize);
+            CHECK(decoded != NULL, "api: cannot read the pixels of %s", imgw_codec_name(cases[i].codec));
+            if (decoded) imgw_free(decoded);
+        }
+
+        // 只认一种格式的 reader
+        test_mem_source_t msrc = { .data = blob, .size = size };
+        const imgw_vfs_source_t vs = { .read = test_mem_read };
+        imgw_reader_t* rd3 = cases[i].create(&vs, &msrc);
+        CHECK(rd3 != NULL, "api: the special reader of %s failed", imgw_codec_name(cases[i].codec));
+        if (rd3) {
+            uint32_t psize = 0;
+            uint8_t* decoded = imgw_reader_unref_to_blob(rd3, &psize);
+            CHECK(decoded != NULL, "api: cannot read the pixels of %s", imgw_codec_name(cases[i].codec));
+            if (decoded) imgw_free(decoded);
+        }
+
+        imgw_free(blob);
     }
 
-    // 编码的结果被保留在 writer 里面，第二次拿到的还是同一份数据
-    args.codec = IMGW_CODEC_FORMAT_PNG;
-    wr = imgw_writer_new(&args);
-    CHECK(wr != NULL, "api: cannot create the writer");
+    // 专门给 png 用的 reader 不能读 qoi
+    imgw_writer_t* wr = imgw_writer_new(IMGW_CODEC_FORMAT_QOI);
+    CHECK(wr != NULL, "api: cannot create the writer of qoi");
     if (wr) {
-        imgw_writer_ref(wr);
-        CHECK(IMGW_STATUS_OK == imgw_writer_add_frame(wr, width, height, pixels), "api: cannot add the frame");
-        uint32_t size1 = 0, size2 = 0;
-        uint8_t* blob1 = imgw_writer_unref_to_blob(wr, &size1);
-        uint8_t* blob2 = imgw_writer_unref_to_blob(wr, &size2);
-        CHECK(blob1 != NULL && blob2 != NULL, "api: the encoded picture is not reused");
-        CHECK(size1 == size2, "api: the sizes of the two results are different");
-        if (blob1 && blob2) CHECK(0 == memcmp(blob1, blob2, size1), "api: the two results are different");
-        if (blob1) imgw_free(blob1);
-        if (blob2) imgw_free(blob2);
-        // 两次 unref_to_blob 已经把 writer 释放掉了
+        uint32_t size = 0;
+        uint8_t* blob = imgw_writer_write_with_blob(wr, pixels, &size, &args);
+        imgw_writer_unref(wr);
+        if (blob) {
+            test_mem_source_t msrc = { .data = blob, .size = size };
+            const imgw_vfs_source_t vs = { .read = test_mem_read };
+            imgw_reader_t* rd4 = imgw_reader_new_png(&vs, &msrc);
+            CHECK(!rd4, "api: the png reader read a qoi picture");
+            if (rd4) imgw_reader_unref(rd4);
+            imgw_free(blob);
+        }
     }
     free(pixels);
 }
@@ -423,11 +568,22 @@ static void test_refcount(void) {
     const uint32_t width = 16, height = 16;
     uint8_t* pixels = make_pixels(width, height, 3);
     if (!pixels) return;
-    imgw_writer_args_t args = { 0 };
-    args.format = IMGW_COLOR_FORMAT_RGB;
-    args.codec = IMGW_CODEC_FORMAT_PNG;
+
+    imgw_writer_t* wr = imgw_writer_new(IMGW_CODEC_FORMAT_PNG);
+    if (!wr) {
+        free(pixels);
+        return;
+    }
+    imgw_writer_args_u args;
+    memset(&args, 0, sizeof(args));
+    args.input.quality = IMGW_WRITER_QUALITY_DEFAULT;
+    args.input.width = width;
+    args.input.height = height;
+    args.input.channels = 3;
+
     uint32_t size = 0;
-    uint8_t* blob = imgw_write_to_blob(&args, width, height, pixels, &size);
+    uint8_t* blob = imgw_writer_write_with_blob(wr, pixels, &size, &args);
+    imgw_writer_unref(wr);
     if (!blob) {
         free(pixels);
         return;
@@ -438,9 +594,8 @@ static void test_refcount(void) {
     CHECK(rd != NULL, "refcount: cannot decode");
     if (rd) {
         imgw_reader_ref(rd);
-        imgw_info_t info;
-        memset(&info, 0, sizeof(info));
-        uint8_t* decoded = imgw_reader_free_to_blob(rd, &info);
+        uint32_t psize = 0;
+        uint8_t* decoded = imgw_reader_free_to_blob(rd, &psize);
         CHECK(decoded != NULL, "refcount: cannot read the pixels");
         if (decoded) imgw_free(decoded);
         // reader 已经被销毁了，不能再用了
@@ -471,13 +626,16 @@ int main(int argc, char** argv) {
         test_roundtrip("qoi-rgb", IMGW_CODEC_FORMAT_QOI, IMGW_COLOR_FORMAT_RGB, 0);
         test_roundtrip("qoi-rgba", IMGW_CODEC_FORMAT_QOI, IMGW_COLOR_FORMAT_RGBA, 0);
         test_roundtrip("qoi-gray", IMGW_CODEC_FORMAT_QOI, IMGW_COLOR_FORMAT_GRAY, 0);
+        test_roundtrip("qoi-graya", IMGW_CODEC_FORMAT_QOI, IMGW_COLOR_FORMAT_GRAYA, 0);
         test_roundtrip("bmp-rgb", IMGW_CODEC_FORMAT_BMP, IMGW_COLOR_FORMAT_RGB, 0);
         test_roundtrip("bmp-rgba", IMGW_CODEC_FORMAT_BMP, IMGW_COLOR_FORMAT_RGBA, 0);
+        test_roundtrip("tga-rgb", IMGW_CODEC_FORMAT_TGA, IMGW_COLOR_FORMAT_RGB, 0);
         test_roundtrip("tga-rgba", IMGW_CODEC_FORMAT_TGA, IMGW_COLOR_FORMAT_RGBA, 0);
-        test_roundtrip("hdr-rgb", IMGW_CODEC_FORMAT_HDR, IMGW_COLOR_FORMAT_RGB, -1);
         // 有损的格式：允许一点误差
         test_roundtrip("jpeg-rgb", IMGW_CODEC_FORMAT_JPEG, IMGW_COLOR_FORMAT_RGB, 40);
+        test_roundtrip("jpeg-rgba", IMGW_CODEC_FORMAT_JPEG, IMGW_COLOR_FORMAT_RGBA, 40);
         test_roundtrip("jpeg-gray", IMGW_CODEC_FORMAT_JPEG, IMGW_COLOR_FORMAT_GRAY, 40);
+        test_roundtrip("jpeg-graya", IMGW_CODEC_FORMAT_JPEG, IMGW_COLOR_FORMAT_GRAYA, 40);
         test_roundtrip("jxl-rgb", IMGW_CODEC_FORMAT_JXL, IMGW_COLOR_FORMAT_RGB, 40);
         test_roundtrip("jxl-rgba", IMGW_CODEC_FORMAT_JXL, IMGW_COLOR_FORMAT_RGBA, 40);
     }

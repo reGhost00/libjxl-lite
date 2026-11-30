@@ -140,8 +140,8 @@ typedef enum _jxlw_color_format : uint32_t {
 
 typedef enum _jxlw_codec_type : uint32_t {
     JXLW_CODEC_TYPE_UNKNOW,
-    JXLW_CODEC_TYPE_JXL,
     JXLW_CODEC_TYPE_JPEG,
+    JXLW_CODEC_TYPE_JXL,
     JXLW_CODEC_TYPE_CNT
 } jxlw_codec_type_e;
 
@@ -149,6 +149,7 @@ JXLW_API jxlw_status_e jxlw_get_last_error();
 /** A short human readable name of a status code, never NULL. */
 JXLW_API const char* jxlw_get_status_string(jxlw_status_e status);
 
+jxlw_codec_type_e jxlw_probe(const uint8_t* buff, uint32_t size);
 #pragma endregion // misc
 #pragma region reader
 

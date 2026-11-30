@@ -19,6 +19,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include <jxl/decode.h>
+
 #include "cter.h"
 #include "inner.h"
 #include "jxlw.h"
@@ -156,6 +158,7 @@ static void* jxlw_default_realloc_wrap(void* ptr, size_t size) {
     }
     throw std::bad_alloc();
 }
+
 #else   //  JXLW_DEBUG
 
 static void* jxlw_default_malloc(size_t size);
@@ -192,7 +195,7 @@ static void* jxlw_default_realloc(void* ptr, size_t size) {
     }
     throw std::bad_alloc();
 }
-
+#endif
 JXLW_API bool jxlw_misc_set_allocator(const jxlw_allocator_t* alloc) {
     jxlw_allocator_state_e exp = E_JXLW_ALLOC_STATE_NONE;
     if (def_alloc_state.compare_exchange_strong(exp, E_JXLW_ALLOC_STATE_DONE, std::memory_order_acquire, std::memory_order_relaxed)) {
@@ -202,7 +205,7 @@ JXLW_API bool jxlw_misc_set_allocator(const jxlw_allocator_t* alloc) {
     }
     return false;
 }
-#endif
+
 JXLW_API void* jxlw_malloc(size_t size) {
     return def_allocator.malloc(size);
 }
@@ -212,7 +215,7 @@ JXLW_API void* jxlw_realloc(void* ptr, size_t size) {
 }
 
 JXLW_API void jxlw_free(void* ptr) {
-    def_allocator.free(ptr);
+    if (ptr) def_allocator.free(ptr);
 }
 #pragma endregion // misc_alloc
 #pragma region misc_log
@@ -686,6 +689,16 @@ struct jxlw_vfs_source_guard {
 };
 
 #pragma endregion // misc_vfs
+
+jxlw_codec_type_e jxlw_probe(const uint8_t* buff, uint32_t size) {
+    if (buff && 2 < size && UINT32_MAX > size) {
+        if (0xff == buff[0] && 0xd8 == buff[1]) return JXLW_CODEC_TYPE_JPEG;
+        JxlSignature sig = JxlSignatureCheck(buff, size);
+        if (JXL_SIG_CODESTREAM == sig || JXL_SIG_CONTAINER == sig) return JXLW_CODEC_TYPE_JXL;
+    }
+    return JXLW_CODEC_TYPE_UNKNOW;
+}
+
 #pragma endregion // misc
 #pragma region // reader
 
@@ -778,11 +791,12 @@ JXLW_API jxlw_reader_t* jxlw_reader_new(const jxlw_vfs_source_t* src, void* usd)
         g_last_status = JXLW_STATUS_ERR_IO;
         return NULL;
     }
-    jxlw_codec_type_e type = JXLW_CODEC_TYPE_JXL;
-    jxlw_reader_backend_t* be = jxlw_reader_jxl_backend_new(buff.get(), size);
+
+    jxlw_codec_type_e type = JXLW_CODEC_TYPE_JPEG;
+    jxlw_reader_backend_t* be = jxlw_reader_jpeg_backend_new(buff.get(), size);
     if (!be) {
-        type = JXLW_CODEC_TYPE_JPEG;
-        be = jxlw_reader_jpeg_backend_new(buff.get(), size);
+        type = JXLW_CODEC_TYPE_JXL;
+        be = jxlw_reader_jxl_backend_new(buff.get(), size);
         if (!be) {
             g_last_status = JXLW_STATUS_ERR_UNKNOW_FORMAT;
             return NULL;
@@ -801,7 +815,7 @@ JXLW_API jxlw_reader_t* jxlw_reader_new_from_file(const char* path) {
         g_last_status = JXLW_STATUS_ERR_BAD_ARGUMENT;
         return NULL;
     }
-    jxlw_file_source_t src = {}; //std::unique_ptr<jxlw_file_source_t, decltype(&jxlw_free)>(jxlw_malloc(sizeof(jxlw_file_source_t)));
+    jxlw_file_source_t src = {};
     if (jxlw_file_source_init(&src, path, E_FILE_SOURCE_READ)) {
         jxlw_reader_t* rd = jxlw_reader_new(&src.core, &src);
         jxlw_file_source_destroy(&src);
