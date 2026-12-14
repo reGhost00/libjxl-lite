@@ -1,0 +1,104 @@
+diff --git a/wrap/tools/main.cc b/wrap/tools/main.cc
+index 7c492b95..d66904a3 100644
+--- a/wrap/tools/main.cc
++++ b/wrap/tools/main.cc
+@@ -1845,6 +1845,23 @@ static void gl_renderer_picture_get_offset_max(const misc_size_t* window, const
+     max->height = size.height > window->height ? size.height - window->height : 0;
+ }
+ 
++// 居中：比窗口大的方向取偏移的中点，比窗口小的方向由着色器居中
++static void gl_renderer_picture_center(gl_renderer_t* rdr) {
++    gl_layer_picture_t* pic = &rdr->picture;
++    misc_size_t max;
++    gl_renderer_picture_get_offset_max(&rdr->extent, &pic->buff.picture, pic->buff.mode, &max);
++    pic->buff.x = max.width / 2;
++    pic->buff.y = max.height / 2;
++}
++
++// 切换显示模式：更新 UBO 里的 mode，并按新的显示尺寸重新居中
++static void gl_renderer_set_mode(gl_renderer_t* rdr, convert_image_mode_e mode) {
++    gl_layer_picture_t* pic = &rdr->picture;
++    if (pic->buff.mode == mode) return;
++    pic->buff.mode = mode;
++    gl_renderer_picture_center(rdr);
++}
++
+ static void gl_renderer_picture_draw(gl_renderer_t* rdr, Fl_Gl_Window* win) {
+     gl_layer_picture_t* pic = &rdr->picture;
+     // 这一层是预乘 alpha：先清成透明，再画图片
+@@ -1883,6 +1900,9 @@ static void gl_renderer_frame_draw(gl_renderer_t* rdr, Fl_Gl_Window* win) {
+     glDeleteSync(rdr->sync[rdr->fid]);
+     const misc_size_t extent = { (uint32_t)win->pixel_w(), (uint32_t)win->pixel_h() };
+     glViewport(0, 0, extent.width, extent.height);
++    // 视口尺寸（设备像素）：着色器拿它换算裁剪坐标，resize 之外每帧都刷新
++    rdr->extent = extent;
++    rdr->picture.buff.window = extent;
+ 
+     rdr->background.draw(rdr, win);
+     rdr->picture.draw(rdr, win);
+@@ -2022,6 +2042,7 @@ static void gl_renderer_resize(gl_renderer_t* rdr, const misc_size_t* extent) {
+         gl_renderer_present_init_sink(rdr, extent);
+         gl_renderer_present_attach_sink(rdr, rdr->background.fbo, 0);
+         gl_renderer_present_attach_sink(rdr, rdr->picture.fbo, 1);
++        rdr->extent = *extent;
+         gl_retire_free(rdr->retired);
+         rdr->retired = nullptr;
+     }
+@@ -2040,6 +2061,8 @@ static void gl_renderer_update_picture(gl_renderer_t* rdr, const convert_frame_t
+             uint32_t tid = rdr->picture.tid;
+             if (gl_renderer_picture_update_texture(rdr, &args)) {
+                 rdr->retired = gl_retire_append(rdr->retired, tid);
++                // 新图片先居中，之后可以拖动
++                gl_renderer_picture_center(rdr);
+                 rdr->draw = gl_renderer_frame_draw_check;
+             }
+             return;
+@@ -2052,13 +2075,14 @@ static void gl_renderer_update_picture(gl_renderer_t* rdr, const convert_frame_t
+ 
+ // 拖动：dx / dy 是屏幕像素，图片跟着鼠标走
+ static void gl_renderer_scroll(gl_renderer_t* rdr, int32_t dx, int32_t dy) {
+-    if (!(rdr && rdr->picture.buff.picture.width && rdr->picture.buff.picture.height)) return;
++    gl_layer_picture_t* pic = &rdr->picture;
++    if (!(rdr && pic->buff.picture.width && pic->buff.picture.height)) return;
++    // 视口不能被拖出图片：偏移限制在 [0, max]
+     misc_size_t max;
+-    // gl_renderer_picture_get_offset_max(&rdr->extent, &pic->size, pic->buff.mode, &max);
+-    // const int64_t x = (int64_t)pic->buff.x - dx, y = (int64_t)pic->buff.y - dy;
+-    // pic->buff.x = (uint32_t)(x < 0 ? 0 : ((int64_t)max.width < x ? (int64_t)max.width : x));
+-    // pic->buff.y = (uint32_t)(y < 0 ? 0 : ((int64_t)max.height < y ? (int64_t)max.height : y));
+-    // gl_renderer_picture_touch(rdr);
++    gl_renderer_picture_get_offset_max(&rdr->extent, &pic->buff.picture, pic->buff.mode, &max);
++    const int64_t x = (int64_t)pic->buff.x - dx, y = (int64_t)pic->buff.y - dy;
++    pic->buff.x = (uint32_t)(x < 0 ? 0 : ((int64_t)max.width < x ? (int64_t)max.width : x));
++    pic->buff.y = (uint32_t)(y < 0 ? 0 : ((int64_t)max.height < y ? (int64_t)max.height : y));
+ }
+ 
+ 
+@@ -2231,7 +2255,16 @@ class GuiPreview : public Fl_Gl_Window {
+     }
+ 
+     static void menu_cb(Fl_Widget* w, void* usd) {
+-
++        // usd 是菜单项的下标，也就是新的显示模式；w 是菜单按钮，user_data 里存着预览控件
++        GuiPreview* self = static_cast<GuiPreview*>(w->user_data());
++        const convert_image_mode_e mode = (convert_image_mode_e)(uintptr_t)usd;
++        if (!self || self->mode == mode) return;
++        self->mode = mode;
++        self->sync_menu();
++        // UBO 里的 mode 和视口偏移都要跟着变
++        gl_renderer_set_mode(self->rdr, mode);
++        self->redraw();
++        if (self->changed_cb) self->changed_cb(self->changed_usd);
+     }
+ public:
+     GuiPreview(int x, int y, int w, int h) : Fl_Gl_Window(x, y, w, h) {
+@@ -2286,7 +2319,8 @@ public:
+                 }
+                 return 1;
+             }
+-            if (FL_LEFT_MOUSE == btn) {
++            // contain 下图片比窗口小，居中显示即可；原始尺寸和 cover 可以拖动
++            if (FL_LEFT_MOUSE == btn && (E_CONVERT_IMAGE_MODE_NONE == mode || E_CONVERT_IMAGE_MODE_COVER == mode)) {
+                 dragging = true;
+                 drag_x = Fl::event_x();
+                 drag_y = Fl::event_y();

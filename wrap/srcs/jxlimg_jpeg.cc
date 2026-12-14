@@ -256,7 +256,7 @@ static jxlw_status_e jxlw_writer_jpeg_write_done(jxlw_backend_writer_t* be, cons
 }
 
 static jxlw_status_e jxlw_writer_jpeg_write_working(jxlw_backend_writer_t* be, const jxlw_frame_args_t* args, const uint8_t* frame) {
-    static const uint32_t def_quality_map[] = { 95, 25, 50, 75, 85, 95 };
+    static const uint32_t def_quality_map[] = { 95, 20, 40, 60, 80, 95 };
     jxlw_writer_jpeg_backend_t* jbe = (jxlw_writer_jpeg_backend_t*)be;
     if (!(be && frame && args)) [[unlikely]] return JXLW_STATUS_ERR_BAD_ARGUMENT;
     if (!args->width || !args->height) [[unlikely]] return JXLW_STATUS_ERR_BAD_ARGUMENT;

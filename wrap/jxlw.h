@@ -23,7 +23,7 @@
 #ifdef __cplusplus
 #include <cstddef>
 #include <cstdint>
-
+#include <memory>
 extern "C" {
 #else
 #include <stdbool.h>
@@ -277,6 +277,62 @@ JXLW_API uint8_t* jxlw_writer_unref_to_bytes(jxlw_writer_t* wr, uint32_t* size);
 #pragma endregion // writer
 #ifdef __cplusplus
 }
+namespace jxlw {
+
+#pragma region raii_reader
+struct reader_release {
+    void operator()(jxlw_reader_t* rd) {
+        jxlw_reader_unref(rd);
+    }
+};
+
+using reader_ptr = std::unique_ptr<jxlw_reader_t, reader_release>;
+
+inline auto reader_new(const jxlw_vfs_source_t* src, void* usd) {
+    return reader_ptr(jxlw_reader_new(src, usd));
+}
+
+inline auto reader_new_from_file(const char* path) {
+    return reader_ptr(jxlw_reader_new_from_file(path));
+}
+
+inline auto reader_new_from_memory(const uint8_t* buff, uint32_t size) {
+    return reader_ptr(jxlw_reader_new_from_memory(buff, size));
+}
+
+inline auto reader_read_frame(reader_ptr &rd, uint32_t idx, jxlw_frame_args_t* args) {
+    return std::unique_ptr<uint8_t, decltype(&jxlw_free)>(jxlw_reader_read_frame(rd.get(), idx, args), &jxlw_free);
+}
+#pragma endregion // raii_reader
+#pragma region raii_writer
+
+struct writer_release {
+    void operator()(jxlw_writer_t* wr) {
+        jxlw_writer_unref(wr, nullptr, nullptr);
+    }
+};
+
+using writer_ptr = std::unique_ptr<jxlw_writer_t, writer_release>;
+
+inline auto writer_new(const jxlw_writer_args_t* args) {
+    return writer_ptr(jxlw_writer_new(args));
+}
+
+// 消费到内存：release() 把所有权交给 C API，之后 writer_ptr 为空
+inline auto writer_finish_to_bytes(writer_ptr& wr, uint32_t* size) {
+    uint8_t* bytes = jxlw_writer_unref_to_bytes(wr.release(), size);
+    return std::unique_ptr<uint8_t, decltype(&jxlw_free)>(bytes, &jxlw_free);
+}
+
+// 消费到文件
+inline jxlw_status_e writer_finish_to_file(writer_ptr& wr, const char* path) {
+    return jxlw_writer_unref_to_file(wr.release(), path);
+}
+
+
+#pragma endregion raii_writer
+
+} // namespace jxlw
 #endif
 
 #endif /* JXLW_H_ */

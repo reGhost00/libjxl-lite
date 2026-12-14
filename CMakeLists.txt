@@ -6,17 +6,24 @@
 # 精简版 libjxl 构建配置
 # 仅构建编码/解码器，仅支持 x86 msys2 / gcc / clang
 # 使用内置 skcms，不需要安装和测试
+#
+# jxlw
+# jxl/jpeg C wrap
+# 这是 jxl 和 jpegli 合并的 C 封装，可以同时支持 jxl/jpeg
+#
+# imgw
+# 在 jxlw 的基础上集成 spng/qoi/stb_image
 
 cmake_minimum_required(VERSION 4.0)
 project(libjxl_lite LANGUAGES C CXX)
-option(JXLL_BUILD_WITH_TOOLS "build tools" ON)
+
+option(JXLL_BUILD_WITH_TOOLS "build jxll/jxlw/imgw tools" ON)
 option(JXLL_BUILD_WITH_WRAP "build wrap library" ON)
-option(JXLL_BUILD_WITH_WRAP_EX "build the extended image wrapper (wrap/ex)" ON)
+option(JXLL_BUILD_WITH_WRAP_EX "build the extended image wrapper" ON)
+option(JXLW_BUILD_WITH_TOOLS "build the jxlw command line tools" ON)
 
-option(JXLW_USE_STD_CALL "codec export api use __stdcall on window" ON)
-option(JXLW_BUILD_WITH_TOOLS "build wrap tools" ON)
+option(JXLW_FORCE_STD_CALL "codec export api use __stdcall on window" ON)
 
-option(IMGW_USE_STD_CALL "codec export api use __stdcall on window" ON)
 
 set(JPEGXL_ENABLE_SKCMS ON CACHE BOOL "" FORCE)
 
@@ -85,13 +92,14 @@ set(JXL_HWY_INCLUDE_DIRS "$<BUILD_INTERFACE:$<TARGET_PROPERTY:$<IF:$<TARGET_EXIS
 # lib 目录
 add_subdirectory(lib)
 
-if (JXLL_BUILD_WITH_TOOLS)
-  add_subdirectory(tools)
-endif()
+#
+# 以下为此仓库新增内容
+if (JXLL_BUILD_WITH_TOOLS OR JXLL_BUILD_WITH_WRAP)
+  file(GLOB JXLL_COMM_SRCS "tools/comm/*.c")
+  set(JXLL_COMM_INCLUDE "${PROJECT_SOURCE_DIR}/tools/comm")
 
-if (JXLL_BUILD_WITH_WRAP)
-  add_subdirectory(wrap)
-  if (JXLL_BUILD_WITH_WRAP_EX)
-    add_subdirectory(wrap/ex)
+  add_subdirectory("${JXLL_COMM_INCLUDE}/slim")
+  if (JXLL_BUILD_WITH_WRAP)
+    add_subdirectory(wrap)
   endif()
 endif()

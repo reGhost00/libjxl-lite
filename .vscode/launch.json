@@ -10,7 +10,7 @@
             "type": "lldb",
             "request": "launch",
             "program": "${command:cmake.launchTargetPath}",
-            "args": ["-o", "D:\\Documents\\cube.bmp", "-q", "2", "${workspaceFolder}\\assets\\flower\\flower_small.g.png"],
+           // "args": ["-q", "2", "${workspaceFolder}\\assets\\flower\\flower_small.g.png"],
             "cwd": "${workspaceRoot}"
         }
     ]

@@ -358,8 +358,8 @@ static jxlw_status_e jxlw_writer_jxl_write_prepare(jxlw_backend_writer_t* be, co
         JxlEncoderFrameSettingsSetOption(jbe->st, JXL_ENC_FRAME_SETTING_EFFORT, 9);
     }
     else {
-        float distance = 0.5f + (jbe->args.quality - JXLW_WRITER_QUALITY_LOWEST) * 4.5f / (float)JXLW_WRITER_QUALITY_HEIGHT;
-        uint32_t effort = 3 + (jbe->args.quality - JXLW_WRITER_QUALITY_LOWEST) * 6 / JXLW_WRITER_QUALITY_HEIGHT;
+        float distance = 0.5f + (jbe->args.quality - JXLW_WRITER_QUALITY_LOWEST) * 4.5f / (float)JXLW_WRITER_QUALITY_HEIGEST;
+        uint32_t effort = 3 + (jbe->args.quality - JXLW_WRITER_QUALITY_LOWEST) * 6 / JXLW_WRITER_QUALITY_HEIGEST;
         distance = std::clamp(distance, 0.5f, 5.0f);
         effort = std::clamp(effort, 3u, 9u);
         JxlEncoderSetFrameDistance(jbe->st, distance);
