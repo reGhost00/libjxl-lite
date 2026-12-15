@@ -24,7 +24,6 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
-#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -60,13 +59,6 @@
 #include <shlobj.h>
 #endif  // _WIN32
 
-// // 路径的最大长度
-// #define DEF_PATH_MAX 4096
-// // 一次读入的最大字节数，同时也是内存池的大小
-// // 内存池要装下输入的文件、解码出来的像素和编码器的缓冲，
-// // 一张 4K 的图片编码成无损 jxl 要用掉上百兆
-// // #define DEF_BUFF_MAX_SIZE 0x10000000
-
 typedef struct _misc_size {
     uint32_t width, height;
 } misc_size_t;
@@ -90,7 +82,11 @@ static void misc_free(void* ptr);
 // #define BUDDY_ALLOC_IMPLEMENTATION
 // #include "buddy_alloc.h"
 #include "cargs.h"
+#ifdef JXLW_BUILD_WITH_IMGW
+#include "imgw.h"
+#else
 #include "jxlw.h"
+#endif
 #include "stb_image.h"
 // 缩放：保存 jxl 时把不同尺寸的帧等比放大到同一张画布
 #define STB_IMAGE_RESIZE_STATIC
@@ -99,6 +95,123 @@ static void misc_free(void* ptr);
 #include "tinyfiledialogs.h"
 
 #include "slim/alloc.h"
+
+
+//
+//  编解码的适配层
+//
+//  默认用 jxlw，编译的时候打开 JXLW_BUILD_WITH_IMGW 就换成 imgw。
+//  两个库的接口是一样的，只是名字不一样，所以这里把名字统一一下，
+//  下面的代码不用管用的是哪一个。
+//
+#ifdef JXLW_BUILD_WITH_IMGW
+using codec_status_e = imgw_status_e;
+using codec_reader_t = imgw_reader_t;
+using codec_writer_t = imgw_writer_t;
+using codec_color_format_e = imgw_color_format_e;
+using codec_writer_quality_e = imgw_writer_quality_e;
+using codec_frame_args_t = imgw_frame_args_t;
+using codec_reader_info_t = imgw_reader_info_t;
+using codec_writer_args_t = imgw_writer_args_t;
+using codec_allocator_t = imgw_allocator_t;
+namespace codec_ns = imgw;
+
+#define CODEC_STATUS_OK IMGW_STATUS_OK
+#define CODEC_STATUS_ERR_BAD_ARGUMENT IMGW_STATUS_ERR_BAD_ARGUMENT
+#define CODEC_COLOR_FORMAT_RGBA IMGW_COLOR_FORMAT_RGBA
+#define CODEC_WRITER_QUALITY_LOSSLESS IMGW_WRITER_QUALITY_LOSSLESS
+#define CODEC_CODEC_FORMAT_JXL IMGW_CODEC_FORMAT_JXL
+#define CODEC_CODEC_FORMAT_JPEG IMGW_CODEC_FORMAT_JPEG
+
+static codec_status_e codec_misc_set_allocator(const codec_allocator_t* alloc) {
+    return imgw_misc_set_allocator(alloc) ? CODEC_STATUS_OK : CODEC_STATUS_ERR_BAD_ARGUMENT;
+}
+static codec_reader_t* codec_reader_new_from_memory(const uint8_t* buff, uint32_t size) {
+    return imgw_reader_new_from_memory(buff, size);
+}
+static bool codec_reader_query_info(codec_reader_t* rd, codec_reader_info_t* info) {
+    return imgw_reader_query_info(rd, info);
+}
+static uint8_t* codec_reader_read_frame(codec_reader_t* rd, uint32_t idx, codec_frame_args_t* args) {
+    return imgw_reader_read_frame(rd, idx, args);
+}
+static codec_writer_t* codec_writer_new(const codec_writer_args_t* args) {
+    return imgw_writer_new(args);
+}
+static codec_status_e codec_writer_add_frame(codec_writer_t* wr, codec_frame_args_t* args, const uint8_t* buff) {
+    return imgw_writer_add_frame(wr, args, buff);
+}
+static codec_status_e codec_writer_unref_to_file(codec_writer_t* wr, const char* path) {
+    return imgw_writer_unref_to_file(wr, path);
+}
+#else
+using codec_status_e = jxlw_status_e;
+using codec_reader_t = jxlw_reader_t;
+using codec_writer_t = jxlw_writer_t;
+using codec_color_format_e = jxlw_color_format_e;
+using codec_writer_quality_e = jxlw_writer_quality_e;
+using codec_frame_args_t = jxlw_frame_args_t;
+using codec_reader_info_t = jxlw_reader_info_t;
+using codec_writer_args_t = jxlw_writer_args_t;
+using codec_allocator_t = jxlw_allocator_t;
+namespace codec_ns = jxlw;
+
+#define CODEC_STATUS_OK JXLW_STATUS_OK
+#define CODEC_STATUS_ERR_BAD_ARGUMENT JXLW_STATUS_ERR_BAD_ARGUMENT
+#define CODEC_COLOR_FORMAT_RGBA JXLW_COLOR_FORMAT_RGBA
+#define CODEC_WRITER_QUALITY_LOSSLESS JXLW_WRITER_QUALITY_LOSSLESS
+#define CODEC_CODEC_FORMAT_JXL JXLW_CODEC_FORMAT_JXL
+#define CODEC_CODEC_FORMAT_JPEG JXLW_CODEC_FORMAT_JPEG
+
+static codec_status_e codec_misc_set_allocator(const codec_allocator_t* alloc) {
+    return jxlw_misc_set_allocator(alloc) ? CODEC_STATUS_OK : CODEC_STATUS_ERR_BAD_ARGUMENT;
+}
+static codec_reader_t* codec_reader_new_from_memory(const uint8_t* buff, uint32_t size) {
+    return jxlw_reader_new_from_memory(buff, size);
+}
+static bool codec_reader_query_info(codec_reader_t* rd, codec_reader_info_t* info) {
+    return jxlw_reader_query_info(rd, info);
+}
+static uint8_t* codec_reader_read_frame(codec_reader_t* rd, uint32_t idx, codec_frame_args_t* args) {
+    return jxlw_reader_read_frame(rd, idx, args);
+}
+static codec_writer_t* codec_writer_new(const codec_writer_args_t* args) {
+    return jxlw_writer_new(args);
+}
+static codec_status_e codec_writer_add_frame(codec_writer_t* wr, codec_frame_args_t* args, const uint8_t* buff) {
+    return jxlw_writer_add_frame(wr, args, buff);
+}
+static codec_status_e codec_writer_unref_to_file(codec_writer_t* wr, const char* path) {
+    return jxlw_writer_unref_to_file(wr, path);
+}
+#endif
+
+#ifdef JXLW_BUILD_WITH_IMGW
+using codec_codec_format_e = imgw_codec_format_e;
+#else
+using codec_codec_format_e = jxlw_codec_format_e;
+#endif
+
+// 两个库的码流格式枚举是一样的：UNKNOW / JPEG / JXL 的位置相同，
+// imgw 在后面多出来的几个也是同一个顺序
+typedef enum _codec_format : uint32_t {
+    CODEC_FORMAT_UNKNOW = 0,
+    CODEC_FORMAT_JPEG = 1,
+    CODEC_FORMAT_JXL = 2,
+    CODEC_FORMAT_PNG = 3,
+    CODEC_FORMAT_QOI = 4,
+    CODEC_FORMAT_WEBP = 5,
+    CODEC_FORMAT_BMP = 6,
+    CODEC_FORMAT_TGA = 7,
+} codec_format_e;
+
+static codec_format_e codec_probe(const uint8_t* buff, uint32_t size) {
+#ifdef JXLW_BUILD_WITH_IMGW
+    return (codec_format_e)imgw_probe(buff, size);
+#else
+    return (codec_format_e)jxlw_probe(buff, size);
+#endif
+}
 
 #define DEF_JXL_MIN_DURATION 10u
 #define DEF_JXL_MAX_DURATION 320u
@@ -117,7 +230,7 @@ auto misc_malloc_wrap(T* ptr) {
 #pragma region misc_alloc
 
 // jxlw 的分配器表，要先于内存池定义
-static jxlw_allocator_t def_allocator = {
+static codec_allocator_t def_allocator = {
     .malloc = misc_malloc,
     .realloc = misc_realloc,
     .free = misc_free,
@@ -204,7 +317,7 @@ struct Alloc {
     Alloc& operator=(const Alloc&) = delete;
     Alloc() {
         hoard_init();
-        jxlw_misc_set_allocator(&def_allocator);
+        codec_misc_set_allocator(&def_allocator);
     }
     ~Alloc() {
         hoard_shutdown();
@@ -355,6 +468,44 @@ static uint8_t* misc_read_file(const char* path, size_t* size) {
 #define misc_get_home_path() nullptr
 #endif  // _WIN32
 
+// 现在用的库能不能写出这种格式
+static bool codec_format_can_write(codec_format_e format) {
+#ifdef JXLW_BUILD_WITH_IMGW
+    return CODEC_FORMAT_UNKNOW != format;
+#else
+    return CODEC_FORMAT_JPEG == format || CODEC_FORMAT_JXL == format;
+#endif
+}
+
+// 格式的后缀名（含 '.'），不认识的格式没有后缀名
+static const char* codec_format_ext(codec_format_e format) {
+    switch (format) {
+    case CODEC_FORMAT_JPEG: return ".jpg";
+    case CODEC_FORMAT_JXL: return ".jxl";
+    case CODEC_FORMAT_PNG: return ".png";
+    case CODEC_FORMAT_QOI: return ".qoi";
+    case CODEC_FORMAT_WEBP: return ".webp";
+    case CODEC_FORMAT_BMP: return ".bmp";
+    case CODEC_FORMAT_TGA: return ".tga";
+    default: return nullptr;
+    }
+}
+
+// 从后缀名得到格式，认不出来的后缀是 UNKNOW
+static codec_format_e codec_format_from_ext(const char* path) {
+    if (!path) return CODEC_FORMAT_UNKNOW;
+    const char* dot = std::strrchr(path, '.');
+    if (!dot) return CODEC_FORMAT_UNKNOW;
+    if (!misc_strncasecmp(dot, ".jpg", 4) || !misc_strncasecmp(dot, ".jpeg", 5)) return CODEC_FORMAT_JPEG;
+    if (!misc_strncasecmp(dot, ".jxl", 4)) return CODEC_FORMAT_JXL;
+    if (!misc_strncasecmp(dot, ".png", 4)) return CODEC_FORMAT_PNG;
+    if (!misc_strncasecmp(dot, ".qoi", 4)) return CODEC_FORMAT_QOI;
+    if (!misc_strncasecmp(dot, ".webp", 5)) return CODEC_FORMAT_WEBP;
+    if (!misc_strncasecmp(dot, ".bmp", 4)) return CODEC_FORMAT_BMP;
+    if (!misc_strncasecmp(dot, ".tga", 4)) return CODEC_FORMAT_TGA;
+    return CODEC_FORMAT_UNKNOW;
+}
+
 // 读整个文件 自动释放
 static auto misc_read_file_wrap(const char* path, uint32_t* size) {
     return misc_malloc_wrap(misc_read_file(path, size));
@@ -474,7 +625,7 @@ public:
 #pragma region misc_args
 typedef struct _misc_args {
     misc_path_t *input, *output;
-    jxlw_writer_quality_e quality;
+    codec_writer_quality_e quality;
     uint32_t duration;
 } misc_args_t;
 
@@ -485,7 +636,7 @@ static void misc_args_free(misc_args_t* args) {
     misc_free(args);
 }
 
-static misc_args_t* misc_args_new(const char* input, const char* output, jxlw_writer_quality_e quality, uint32_t duration) { 
+static misc_args_t* misc_args_new(const char* input, const char* output, codec_writer_quality_e quality, uint32_t duration) { 
     if (!input) return nullptr;
     misc_args_t* args = misc_malloc_type(misc_args_t);
     args->input = misc_path_new(input);
@@ -501,7 +652,11 @@ static const char* const def_quality_names[] = { "lossless", "lowest", "low", "n
 
 static void misc_print_usage(const char* prog, const cag_option* opts, size_t cnt, FILE* dest) {
     fprintf(dest, "Usage: %s [options] <input>\n", prog);
+#ifdef JXLW_BUILD_WITH_IMGW
+    fprintf(dest, "Input/Output: jpg/jxl/png/bmp/tga/webp/qoi\n\n");
+#else
     fprintf(dest, "Input: jpg/jxl/png/bmp/tga; Output: jxl/jpg\n\n");
+#endif
     fprintf(dest, "Options:\n");
     cag_option_print(opts, cnt, dest);
     fprintf(dest, "Without any argument the graphical window is opened.\n");
@@ -514,21 +669,24 @@ static void misc_print_usage(const char* prog, const cag_option* opts, size_t cn
 static std::mutex def_convert_mtx;
 
 typedef struct _convert_frame_args {
-    jxlw_color_format_e format;
-    jxlw_writer_quality_e quality;
+    codec_color_format_e format;
+    codec_writer_quality_e quality;
     uint32_t duration;
 } convert_frame_args_t;
 
 typedef struct _convert_args {
     char* path;
-    jxlw_writer_quality_e quality;
+    codec_writer_quality_e quality;
     uint32_t duration;
 } convert_args_t;
 
 typedef struct _convert_worker_args convert_worker_args_t;
 typedef void (*pfn_convert_worker_notify)(convert_worker_args_t* args, bool succ, void* usd);
 typedef struct _convert_worker_args {
-    jxlw_writer_quality_e quality;
+    union {
+        codec_writer_quality_e quality;
+        bool succ;
+    };
     uint32_t duration;
     char* path;
     pfn_convert_worker_notify notify;
@@ -541,7 +699,7 @@ static void convert_worker_args_free(convert_worker_args_t* args) {
     misc_free(args);
 }
 
-static convert_worker_args_t* convert_worker_args_new(jxlw_writer_quality_e quality, uint32_t duration, const char* path, pfn_convert_worker_notify notify, void* usd) { 
+static convert_worker_args_t* convert_worker_args_new(codec_writer_quality_e quality, uint32_t duration, const char* path, pfn_convert_worker_notify notify, void* usd) { 
     convert_worker_args_t* p = misc_malloc_type(convert_worker_args_t);
     p->path = strndup(path, MAX_PATH);
     p->quality = quality;
@@ -553,7 +711,7 @@ static convert_worker_args_t* convert_worker_args_new(jxlw_writer_quality_e qual
 
 typedef struct _convert_frame {
     uint8_t* pixs;
-    jxlw_color_format_e format;
+    codec_color_format_e format;
     uint32_t width, height, size;
 } convert_frame_t;
 
@@ -570,17 +728,17 @@ static void convert_frame_free(convert_frame_t* fs, uint32_t cnt) {
 //  @cnt [out] 帧数量
 static convert_frame_t* convert_frame_read_jxl_from_buff(const uint8_t* buff, uint32_t size, uint32_t* cnt) {
     if (!(buff && size && cnt)) return nullptr;
-    jxlw_reader_args_t rarg = {};
-    auto rd = jxlw::reader_new_from_memory(buff, size);
-    if (!rd || !jxlw_reader_get_args(rd.get(), &rarg) || !rarg.frames)
+    codec_reader_info_t rinfo = {};
+    auto rd = codec_ns::reader_new_from_memory(buff, size);
+    if (!rd || !codec_reader_query_info(rd.get(), &rinfo) || !rinfo.frames)
         return nullptr;
     uint32_t read = 0;
-    convert_frame_t* fs = (convert_frame_t*)misc_malloc0(sizeof(convert_frame_t) * rarg.frames);
-    for (uint32_t i = 0; i < rarg.frames; i++) { 
-        jxlw_frame_args_t farg = {};
-        fs[read].pixs = jxlw_reader_read_frame(rd.get(), i, &farg);
+    convert_frame_t* fs = (convert_frame_t*)misc_malloc0(sizeof(convert_frame_t) * rinfo.frames);
+    for (uint32_t i = 0; i < rinfo.frames; i++) { 
+        codec_frame_args_t farg = {};
+        fs[read].pixs = codec_reader_read_frame(rd.get(), i, &farg);
         if (fs[read].pixs && farg.width && farg.height) {
-            fs[read].format = rarg.format;
+            fs[read].format = rinfo.color;
             fs[read].width = farg.width;
             fs[read].height = farg.height;
             fs[read].size = farg.size;
@@ -597,18 +755,27 @@ static convert_frame_t* convert_frame_read_jxl_from_buff(const uint8_t* buff, ui
     return nullptr;
 }
 
+//
+//  统一的解码入口：把码流里的所有帧都读出来
+//  @buff 输入数据
+//  @size 输入数据大小
+//  @cnt [out] 帧数量
+#ifdef JXLW_BUILD_WITH_IMGW
+#define convert_frame_read_all_from_buff(buff, size, cnt) convert_frame_read_jxl_from_buff(buff, size, cnt)
+#else
+
 static convert_frame_t* convert_frame_read_jpg_from_buff(const uint8_t* buff, uint32_t size) {
     if (!(buff && size)) return nullptr;
-    jxlw_reader_args_t rarg = {};
-    auto rd = jxlw::reader_new_from_memory(buff, size);
-    if (!rd || !jxlw_reader_get_args(rd.get(), &rarg) || !rarg.frames)
+    codec_reader_info_t rinfo = {};
+    auto rd = codec_ns::reader_new_from_memory(buff, size);
+    if (!rd || !codec_reader_query_info(rd.get(), &rinfo) || !rinfo.frames)
         return nullptr;
-    jxlw_frame_args_t farg = {};
-    uint8_t* pixs = jxlw_reader_read_frame(rd.get(), 0, &farg);
+    codec_frame_args_t farg = {};
+    uint8_t* pixs = codec_reader_read_frame(rd.get(), 0, &farg);
     if (pixs && farg.width && farg.height) {
         convert_frame_t* fs = misc_malloc_type(convert_frame_t);
         fs->pixs = pixs;
-        fs->format = rarg.format;
+        fs->format = rinfo.color;
         fs->width = farg.width;
         fs->height = farg.height;
         fs->size = farg.size;
@@ -625,7 +792,7 @@ static convert_frame_t* convert_frame_read_from_buff(const uint8_t* buff, uint32
     if (pixs && 0 < w && 0 < h && 0 < ch && 4 >= ch) {
         convert_frame_t* fs = misc_malloc_type(convert_frame_t);
         fs->pixs = pixs;
-        fs->format = (jxlw_color_format_e)(ch - 1);
+        fs->format = (codec_color_format_e)(ch - 1);
         fs->width = (uint32_t)w;
         fs->height = (uint32_t)h;
         fs->size = (uint32_t)(w * h * ch);
@@ -635,54 +802,52 @@ static convert_frame_t* convert_frame_read_from_buff(const uint8_t* buff, uint32
     return nullptr;
 }
 
+// jxlw 只能读 jpg 和 jxl，其它的格式用 stb_image 读
+static convert_frame_t* convert_frame_read_all_from_buff(const uint8_t* buff, uint32_t size, uint32_t* cnt) {
+    if (!(buff && size && cnt)) return nullptr;
+    const codec_format_e type = codec_probe(buff, size);
+    if (CODEC_FORMAT_JXL == type)
+        return convert_frame_read_jxl_from_buff(buff, size, cnt);
+    convert_frame_t* fs = (CODEC_FORMAT_JPEG == type) ? convert_frame_read_jpg_from_buff(buff, size) : convert_frame_read_from_buff(buff, size);
+    if (!fs) return nullptr;
+    *cnt = 1;
+    return fs;
+}
+#endif
+
 //
 //  注意：需要保证所有帧格式一致
-static bool convert_frame_write_to_jxl(const convert_frame_args_t* args, const convert_frame_t* fs, misc_path_t* tar, uint32_t cnt) {
-    if (!(args && fs && tar && cnt)) return false;
-    std::memcpy((void*)tar->ext, ".jxl", 4);
-    jxlw_writer_args_t warg = {
+//  只有 jxl 能写多帧，别的格式只写第一帧
+static bool convert_frame_write_to(const convert_frame_args_t* args, const convert_frame_t* fs, misc_path_t* tar, uint32_t cnt, codec_format_e format) {
+    if (!(args && fs && tar && cnt) || !codec_format_can_write(format)) return false;
+    // 目标路径的后缀名跟着格式走
+    const char* ext = codec_format_ext(format);
+    if (ext) std::memcpy((void*)tar->ext, ext, std::strlen(ext) + 1);
+    codec_writer_args_t warg = {
         .format = args->format,
-        .type = JXLW_CODEC_TYPE_JXL,
+        .codec = (codec_codec_format_e)format,
         .quality = args->quality,
         .duration = args->duration
     };
-    auto wr = jxlw::writer_new(&warg);
+    auto wr = codec_ns::writer_new(&warg);
     if (wr) {
         uint32_t write = 0;
         for (uint32_t i = 0; i < cnt; i++) {
-            jxlw_frame_args_t farg = {
+            codec_frame_args_t farg = {
                 .width = fs[i].width,
                 .height = fs[i].height,
                 .size = fs[i].size
             };
-            if (jxlw_writer_add_frame(wr.get(), &farg, fs[i].pixs)) {
+            if (codec_writer_add_frame(wr.get(), &farg, fs[i].pixs)) {
                 fprintf(stderr, "cannot add the frame %u\n", i);
                 continue;
             }
             write++;
+            // 只有 jxl 支持多帧
+            if (CODEC_FORMAT_JXL != format) break;
         }
-        return write && !jxlw::writer_finish_to_file(wr, tar->path);
+        return write && !codec_ns::writer_finish_to_file(wr, tar->path);
     }
-    return false;
-}
-
-static bool convert_frame_write_to_jpg(const convert_frame_args_t* args, const convert_frame_t* fs, misc_path_t* tar) {
-    if (!(args && fs && tar)) return false;
-    std::memcpy((void*)tar->ext, ".jpg", 4);
-    jxlw_writer_args_t warg = {
-        .format = args->format,
-        .type = JXLW_CODEC_TYPE_JPEG,
-        .quality = args->quality,
-        .duration = args->duration
-    };
-    jxlw_frame_args_t farg = {
-        .width = fs->width,
-        .height = fs->height,
-        .size = fs->size
-    };
-    auto wr = jxlw::writer_new(&warg);
-    if (wr && !jxlw_writer_add_frame(wr.get(), &farg, fs->pixs))
-        return !jxlw::writer_finish_to_file(wr, tar->path);
     return false;
 }
 
@@ -690,7 +855,7 @@ static bool convert_frame_write_to_jpg(const convert_frame_args_t* args, const c
 //  把一帧转换成目标格式，并居中裁剪 / 填充到目标尺寸
 //  目标比源小：裁剪（cover）；目标比源大：填充，填充的部分是透明的（contain）
 //
-static convert_frame_t* convert_frame_fit(const convert_frame_t* src, jxlw_color_format_e format, uint32_t width, uint32_t height) {
+static convert_frame_t* convert_frame_fit(const convert_frame_t* src, codec_color_format_e format, uint32_t width, uint32_t height) {
     if (!(src && src->pixs && src->width && src->height && width && height)) return nullptr;
     const uint32_t sch = 1 + (uint32_t)src->format, dch = 1 + (uint32_t)format;
     if (4 < sch || 4 < dch) return nullptr;
@@ -744,41 +909,7 @@ static void convert_image_free(convert_image_t* img) {
     misc_free(img);
 }
 
-// using convert_image_ptr = std::unique_ptr<convert_image_t, decltype(&convert_image_free)>;
-
-static convert_image_t** convert_image_new_from_jxl(const uint8_t* buff, uint32_t size, const char* path, uint32_t* count) {
-    if (!(buff && size && path && count)) return nullptr;
-    uint32_t cnt = 0;
-    convert_frame_t* fs = convert_frame_read_jxl_from_buff(buff, size, &cnt);
-    if (fs && cnt) {
-        convert_image_t** imgs = static_cast<convert_image_t**>(misc_malloc0(sizeof(convert_image_t*) * cnt));
-        for (uint32_t i = 0; i < cnt; i++) {
-            imgs[i] = misc_malloc_type(convert_image_t);
-            std::memcpy(imgs[i], fs + i, sizeof(convert_frame_t));
-            misc_path_init(&imgs[i]->path, path);
-        }
-        *count = cnt;
-        misc_free(fs);  // 注意 imgs 里有弱指针
-        return imgs;
-    }
-    return nullptr;
-}
-
-static convert_image_t** convert_image_new_from_stb(decltype(&convert_frame_read_from_buff) read, const uint8_t* buff, uint32_t size, const char* path) {
-    if (!(read && buff && size && path)) return nullptr;
-    convert_frame_t* fs = read(buff, size);
-    if (fs) {
-        convert_image_t** imgs = static_cast<convert_image_t**>(misc_malloc0(sizeof(convert_image_t*)));
-        imgs[0] = misc_malloc_type(convert_image_t);
-        std::memcpy(imgs[0], fs, sizeof(convert_frame_t));
-        misc_path_init(&imgs[0]->path, path);
-        misc_free(fs);  // 注意 imgs 里有弱指针
-        return imgs;
-    }
-    return nullptr;
-}
-
-static convert_image_t* convert_image_new_take(uint8_t* pixs, const jxlw_frame_args_t* size, jxlw_color_format_e format, const char* path) {
+static convert_image_t* convert_image_new_take(uint8_t* pixs, const codec_frame_args_t* size, codec_color_format_e format, const char* path) {
     convert_image_t* img = misc_malloc_type(convert_image_t);
     misc_path_init(&img->path, path);
     img->frame.pixs = pixs;
@@ -798,13 +929,19 @@ static convert_image_t** convert_image_new(const char* path, uint32_t* count) {
         return nullptr;
     }
 
-    jxlw_codec_type_e type = jxlw_probe(raw.get(), size);
-    if (JXLW_CODEC_TYPE_JXL == type)
-        return convert_image_new_from_jxl(raw.get(), size, path, count);
-    *count = 1;
-    if (JXLW_CODEC_TYPE_JPEG == type)
-        return convert_image_new_from_stb(convert_frame_read_jpg_from_buff, raw.get(), size, path);
-    return convert_image_new_from_stb(convert_frame_read_from_buff, raw.get(), size, path);
+    // 所有的格式都走同一个入口，动画的每一帧都是一个 image
+    uint32_t cnt = 0;
+    convert_frame_t* fs = convert_frame_read_all_from_buff(raw.get(), size, &cnt);
+    if (!fs || !cnt) return nullptr;
+    convert_image_t** imgs = static_cast<convert_image_t**>(misc_malloc0(sizeof(convert_image_t*) * cnt));
+    for (uint32_t i = 0; i < cnt; i++) {
+        imgs[i] = misc_malloc_type(convert_image_t);
+        std::memcpy(imgs[i], fs + i, sizeof(convert_frame_t));
+        misc_path_init(&imgs[i]->path, path);
+    }
+    *count = cnt;
+    misc_free(fs);  // 注意 imgs 里有弱指针
+    return imgs;
 }
 
 #pragma region convert_image_loader
@@ -913,7 +1050,7 @@ static std::vector<convert_image_ptr> convert_image_new_all(const std::vector<mi
 
 static std::vector<convert_image_ptr> convert_image_cover_center(const std::vector<convert_image_ptr>& imgs) {
     if (imgs.empty()) return {};
-    jxlw_frame_args_t size = { ~0u, ~0u };
+    codec_frame_args_t size = { ~0u, ~0u };
     std::vector<convert_image_ptr> rev;
     for (const auto& img : imgs) {
         if (size.width > img->frame.width) size.width = img->frame.width;
@@ -922,7 +1059,6 @@ static std::vector<convert_image_ptr> convert_image_cover_center(const std::vect
 
     // 目标一律 RGBA：缓冲区的分配、行步长和声明的格式必须一致，
     // 否则编码器按 4 通道读的时候，行与行之间会逐行错开
-    // const uint32_t dch = 1 + (uint32_t)JXLW_COLOR_FORMAT_RGBA;
     const uint64_t bytes = (uint64_t)size.width * size.height * 4ul;
     if (UINT32_MAX < bytes) return {};
     size.size = (uint32_t)bytes;
@@ -954,7 +1090,7 @@ static std::vector<convert_image_ptr> convert_image_cover_center(const std::vect
                 dst[3] = (2 == sch || 4 == sch) ? src[sch - 1] : 255;
             }
         }
-        rev.emplace_back(convert_image_new_take(pixs, &size, JXLW_COLOR_FORMAT_RGBA, img->path.path));
+        rev.emplace_back(convert_image_new_take(pixs, &size, CODEC_COLOR_FORMAT_RGBA, img->path.path));
     }
     return rev;
 }
@@ -964,7 +1100,7 @@ static std::vector<convert_image_ptr> convert_image_cover_center(const std::vect
 //  目标尺寸取所有帧的最大值，所以任何一帧都只会被填充，不会被裁剪
 static std::vector<convert_image_ptr> convert_image_contain_center(const std::vector<convert_image_ptr>& imgs) {
     if (imgs.empty()) return {};
-    jxlw_frame_args_t size = { 0 };
+    codec_frame_args_t size = { 0 };
     std::vector<convert_image_ptr> rev;
     for (const auto& img : imgs) {
         if (size.width < img->frame.width) size.width = img->frame.width;
@@ -973,7 +1109,6 @@ static std::vector<convert_image_ptr> convert_image_contain_center(const std::ve
 
     // 目标一律 RGBA：缓冲区的分配、行步长和声明的格式必须一致，
     // 否则编码器按 4 通道读的时候，行与行之间会逐行错开
-    // const uint32_t dch = 1 + (uint32_t)JXLW_COLOR_FORMAT_RGBA;
     const uint64_t bytes = (uint64_t)size.width * size.height * 4ul;
     if (UINT32_MAX < bytes) return {};
     size.size = (uint32_t)bytes;
@@ -1005,7 +1140,7 @@ static std::vector<convert_image_ptr> convert_image_contain_center(const std::ve
                 dst[3] = (2 == sch || 4 == sch) ? src[sch - 1] : 255;
             }
         }
-        rev.emplace_back(convert_image_new_take(pixs, &size, JXLW_COLOR_FORMAT_RGBA, img->path.path));
+        rev.emplace_back(convert_image_new_take(pixs, &size, CODEC_COLOR_FORMAT_RGBA, img->path.path));
     }
     return rev;
 }
@@ -1013,19 +1148,19 @@ static std::vector<convert_image_ptr> convert_image_contain_center(const std::ve
 static bool convert_image_write_to_jpg(const convert_image_ptr& img, const convert_args_t* args) { 
     const char* dot = strrchr(args->path, '.');
     if (!dot || (misc_strncasecmp(dot, ".jpg", 4) && misc_strncasecmp(dot, ".jpeg", 5))) return false;
-    jxlw_writer_args_t warg = {
+    codec_writer_args_t warg = {
         .format = img->frame.format,
-        .type = JXLW_CODEC_TYPE_JPEG,
+        .codec = CODEC_CODEC_FORMAT_JPEG,
         .quality = args->quality
     };
-    jxlw_frame_args_t farg = {
+    codec_frame_args_t farg = {
         .width = img->frame.width,
         .height = img->frame.height,
         .size = img->frame.size,
     };
-    auto wr = jxlw::writer_new(&warg);
-    if (wr && jxlw_writer_add_frame(wr.get(), &farg, img.get_pixels()))
-        return jxlw::writer_finish_to_file(wr, args->path);
+    auto wr = codec_ns::writer_new(&warg);
+    if (wr && codec_writer_add_frame(wr.get(), &farg, img.get_pixels()))
+        return codec_ns::writer_finish_to_file(wr, args->path);
     return false;
 }
 
@@ -1033,28 +1168,28 @@ static bool convert_image_write_to_jxl_core(const std::vector<convert_image_ptr>
     if (imgs.empty() || !args) return false;
     const char* dot = strrchr(args->path, '.');
     if (!dot || misc_strncasecmp(dot, ".jxl", 4)) return false;
-    jxlw_writer_args_t warg = {
+    codec_writer_args_t warg = {
         .format = imgs[0]->frame.format,
-        .type = JXLW_CODEC_TYPE_JXL,
+        .codec = CODEC_CODEC_FORMAT_JXL,
         .quality = args->quality,
         .duration = args->duration
     };
-    auto wr = jxlw::writer_new(&warg);
+    auto wr = codec_ns::writer_new(&warg);
     if (wr) {
         uint32_t write = 0;
         for (const auto& fs : imgs) {
-            jxlw_frame_args_t farg = {
+            codec_frame_args_t farg = {
                 .width = fs->frame.width,
                 .height = fs->frame.height,
                 .size = fs->frame.size,
             };
-            if (jxlw_writer_add_frame(wr.get(), &farg, fs.get_pixels())) {
+            if (codec_writer_add_frame(wr.get(), &farg, fs.get_pixels())) {
                 fprintf(stderr, "cannot add the frame %s\n", fs->path.name);
                 continue;
             }
             write++;
         }
-        return write && !jxlw::writer_finish_to_file(wr, args->path);
+        return write && !codec_ns::writer_finish_to_file(wr, args->path);
     }
     return false;
 }
@@ -1062,7 +1197,7 @@ static bool convert_image_write_to_jxl_core(const std::vector<convert_image_ptr>
 static bool convert_image_write_to_jxl(const std::vector<convert_image_ptr>& imgs, convert_image_mode_e mode, const convert_args_t* args) {
     if (imgs.empty() || !args) return false;
     struct _frame_format {
-        jxlw_color_format_e format;
+        codec_color_format_e format;
         uint32_t width, height;
     } format = {
         imgs[0]->frame.format,
@@ -1085,7 +1220,7 @@ static bool convert_image_write_to_jxl(const std::vector<convert_image_ptr>& img
 //  画布取所有帧的最大宽高：每一帧按 contain 等比放大到刚好贴住画布的一条边，再居中，空白处透明
 static void convert_image_contain_center(const std::vector<convert_image_ptr>* imgs, std::vector<convert_image_ptr>* dst) {
     if (imgs->empty()) return;
-    jxlw_frame_args_t size = { 0 };
+    codec_frame_args_t size = { 0 };
     for (const auto& img : *imgs) {
         if (size.width < img->frame.width) size.width = img->frame.width;
         if (size.height < img->frame.height) size.height = img->frame.height;
@@ -1151,68 +1286,78 @@ static void convert_image_contain_center(const std::vector<convert_image_ptr>* i
             return;
         }
         misc_free(src);
-        dst->emplace_back(convert_image_new_take(pixs, &size, JXLW_COLOR_FORMAT_RGBA, img->path.path));
+        dst->emplace_back(convert_image_new_take(pixs, &size, CODEC_COLOR_FORMAT_RGBA, img->path.path));
     }
 }
 
-static void convert_image_to_jpg(const convert_image_ptr& img, convert_worker_args_t* args) {
+// 保存当前这一帧
+static void convert_image_to_codec(const convert_image_ptr& img, convert_worker_args_t* args, codec_format_e format) {
     convert_frame_t frame = img->frame;
     std::thread([=]() {
-        jxlw_writer_args_t warg = {
+        codec_writer_args_t warg = {
             .format = frame.format,
-            .type = JXLW_CODEC_TYPE_JPEG,
+            .codec = (codec_codec_format_e)format,
             .quality = args->quality,
             .duration = args->duration
         };
-        jxlw_frame_args_t farg = {
+        codec_frame_args_t farg = {
             .width = frame.width,
             .height = frame.height,
             .size = frame.size
         };
         try {
-            auto wr = jxlw::writer_new(&warg);
-            bool succ = wr && !jxlw_writer_add_frame(wr.get(), &farg, frame.pixs);
-            succ = succ && !jxlw::writer_finish_to_file(wr, args->path);
-            args->notify(args, succ, args->usd);
+            auto wr = codec_ns::writer_new(&warg);
+            bool succ = wr && !codec_writer_add_frame(wr.get(), &farg, frame.pixs);
+            if (succ && !codec_ns::writer_finish_to_file(wr, args->path)) {
+                Fl::awake([] (void* usd) {
+                    convert_worker_args_t* args = static_cast<convert_worker_args_t*>(usd);
+                    args->notify(args, true, args->usd);
+                }, args);
+                return;
+            }
+            Fl::awake([] (void* usd) {
+                convert_worker_args_t* args = static_cast<convert_worker_args_t*>(usd);
+                args->notify(args, false, args->usd);
+            }, args);
         }
         catch (...) {
-            printf("error in convert_image_to_jpg");
+            printf("error in convert_image_to_codec");
             args->notify(args, false, args->usd);
         }
     }).detach();
 }
 
-static bool convert_images_to_jxl_core(const std::vector<convert_image_ptr>* imgs, const convert_worker_args_t* args) {
-    if (imgs->empty() || !args) return false;
-    const char* dot = strrchr(args->path, '.');
-    if (!dot || misc_strncasecmp(dot, ".jxl", 4)) return false;
-    jxlw_writer_args_t warg = {
+static bool convert_images_to_codec_core(const std::vector<convert_image_ptr>* imgs, const convert_worker_args_t* args, codec_format_e format) {
+    if (imgs->empty() || !args || !codec_format_can_write(format)) return false;
+    codec_writer_args_t warg = {
         .format = imgs->at(0)->frame.format,
-        .type = JXLW_CODEC_TYPE_JXL,
+        .codec = (codec_codec_format_e)format,
         .quality = args->quality,
         .duration = args->duration
     };
-    auto wr = jxlw::writer_new(&warg);
+    auto wr = codec_ns::writer_new(&warg);
     if (wr) {
         uint32_t write = 0;
         for (const auto& fs : *imgs) {
-            jxlw_frame_args_t farg = {
+            codec_frame_args_t farg = {
                 .width = fs->frame.width,
                 .height = fs->frame.height,
                 .size = fs->frame.size,
             };
-            if (jxlw_writer_add_frame(wr.get(), &farg, fs.get_pixels())) {
+            if (codec_writer_add_frame(wr.get(), &farg, fs.get_pixels())) {
                 fprintf(stderr, "cannot add the frame %s\n", fs->path.name);
                 continue;
             }
             write++;
+            // 只有 jxl 支持多帧
+            if (CODEC_FORMAT_JXL != format) break;
         }
-        return write && !jxlw::writer_finish_to_file(wr, args->path);
+        return write && !codec_ns::writer_finish_to_file(wr, args->path);
     }
     return false;
 }
 
-static void convert_images_to_jxl(const std::vector<convert_image_ptr>* imgs, convert_worker_args_t* args) {
+static void convert_images_to_codec(const std::vector<convert_image_ptr>* imgs, convert_worker_args_t* args, codec_format_e format) {
     if (!args || !imgs || imgs->empty()) {
         if (args->notify) args->notify(args, false, args->usd);
         return;
@@ -1220,34 +1365,35 @@ static void convert_images_to_jxl(const std::vector<convert_image_ptr>* imgs, co
     
     std::thread([=]() {
         struct _frame_format {
-            jxlw_color_format_e format;
+            codec_color_format_e format;
             uint32_t width, height;
-        } format = {
+        } frame_format = {
             imgs->at(0)->frame.format,
             imgs->at(0)->frame.width,
             imgs->at(0)->frame.height
         };
         bool different = std::ranges::any_of(*imgs, [&](const convert_image_ptr& img) {
-            return memcmp(&format, &img->frame, sizeof(format));
+            return memcmp(&frame_format, &img->frame, sizeof(frame_format));
         });
         try {
             if (different) {
                 std::vector<convert_image_ptr> dst;
                 convert_image_contain_center(imgs, &dst);
-                bool succ = convert_images_to_jxl_core(&dst, args);
+                bool succ = convert_images_to_codec_core(&dst, args, format);
                 if (args->notify) args->notify(args, succ, args->usd);
                 return;
             }
-            bool succ = convert_images_to_jxl_core(imgs, args);
+            bool succ = convert_images_to_codec_core(imgs, args, format);
             if (args->notify) args->notify(args, succ, args->usd);
         } catch(...) {
-            printf("error in convert_images_to_jxl");
+            printf("error in convert_images_to_codec");
             if (args->notify) args->notify(args, false, args->usd);
         }
     }).detach();
 }
 #pragma endregion convert_image_loader
 #pragma endregion convert_image
+
 static bool convert_run_from_args_core(const misc_args_t* args) {
     if (!args) return false;
     uint32_t size = 0;
@@ -1258,28 +1404,23 @@ static bool convert_run_from_args_core(const misc_args_t* args) {
         return false;
     }
 
-    jxlw_codec_type_e type = jxlw_probe(raw.get(), size);
+    const codec_format_e type = codec_probe(raw.get(), size);
     convert_frame_args_t farg = {
         .quality = args->quality,
         .duration = args->duration
     };
-    if (JXLW_CODEC_TYPE_JXL == type) {
-        uint32_t cnt = 0;
-        convert_frame_t* fs = convert_frame_read_jxl_from_buff(raw.get(), size, &cnt);
-        if (fs && cnt) {
-            if (1 < cnt)
-                printf("JXL with animation will only translate frame 0, please use gui mode.\nframe count detected: %u\n", cnt);
-            farg.format = fs->format;
-            bool rev = convert_frame_write_to_jpg(&farg, fs, args->output);
-            convert_frame_free(fs, cnt);
-            return rev;
-        }
-        return false;
-    }    
-    convert_frame_t* fs = type ? convert_frame_read_jpg_from_buff(raw.get(), size) : convert_frame_read_from_buff(raw.get(), size);
+    uint32_t cnt = 0;
+    convert_frame_t* fs = convert_frame_read_all_from_buff(raw.get(), size, &cnt);
+    if (!fs || !cnt) return false;
     farg.format = fs->format;
-    bool rev = convert_frame_write_to_jxl(&farg, fs, args->output, 1);
-    convert_frame_free(fs, 1);
+    // 目标格式由输出路径的后缀名决定，认不出来就按老规矩：jxl 存 jpg，其它的存 jxl
+    codec_format_e format = codec_format_from_ext(args->output->path);
+    if (!codec_format_can_write(format))
+        format = (CODEC_FORMAT_JXL == type) ? CODEC_FORMAT_JPEG : CODEC_FORMAT_JXL;
+    if (1 < cnt && CODEC_FORMAT_JXL != format)
+        printf("only the first frame of the animation will be saved, please use gui mode.\nframe count detected: %u\n", cnt);
+    const bool rev = convert_frame_write_to(&farg, fs, args->output, cnt, format);
+    convert_frame_free(fs, cnt);
     return rev;
 }
 
@@ -1292,7 +1433,7 @@ static bool convert_run_from_args(int argc, char** argv) {
     };
 
     const char* output = NULL;
-    jxlw_writer_quality_e quality = JXLW_WRITER_QUALITY_LOSSLESS;
+    codec_writer_quality_e quality = CODEC_WRITER_QUALITY_LOSSLESS;
     uint32_t duration = DEF_JXL_MIN_DURATION;
     cag_option_context ctx;
     cag_option_init(&ctx, options, CAG_ARRAY_SIZE(options), argc, argv);
@@ -1315,7 +1456,7 @@ static bool convert_run_from_args(int argc, char** argv) {
         case 'q': {
             const char* val = cag_option_get_value(&ctx);
             if (val && '0' <= *val && *val <= '5' && '\0' == val[1]) {
-                quality = (jxlw_writer_quality_e)(*val - '0');
+                quality = (codec_writer_quality_e)(*val - '0');
                 continue;
             }
             fprintf(stderr, "wrong quality value: %s\n", val ? val : "");
@@ -1456,7 +1597,13 @@ static void gl_layer_frame_destroy(gl_layer_frame_t* frame) {
     std::memset(frame, 0, sizeof(gl_layer_frame_t));
 }
 
-static bool gl_layer_frame_init(gl_layer_frame_t* frame, const char* vert, const char* frag) {
+#ifdef JXLW_DEBUG
+#define gl_layer_frame_init(frame, vert, frag, name) gl_layer_frame_init_impl(frame, vert, frag, name)
+static bool gl_layer_frame_init_impl(gl_layer_frame_t* frame, const char* vert, const char* frag, const char* name) {
+#else
+#define gl_layer_frame_init(frame, vert, frag, name) gl_layer_frame_init_impl(frame, vert, frag)
+static bool gl_layer_frame_init_impl(gl_layer_frame_t* frame, const char* vert, const char* frag) {
+#endif
     static const float vertices[] = {
         0.0f, 0.0f, // 左下
         0.0f, 1.0f, // 左上
@@ -1464,6 +1611,7 @@ static bool gl_layer_frame_init(gl_layer_frame_t* frame, const char* vert, const
         1.0f, 0.0f  // 右下
     };
     static const uint32_t indices[] = { 0, 1, 2, 0, 2, 3 };
+    char buff[DEF_STR_BUFF_SIZE] = {};
     uint32_t sv = gl_create_shader(vert, GL_VERTEX_SHADER);
     uint32_t sf = gl_create_shader(frag, GL_FRAGMENT_SHADER);
     if (!sv || !sf) {
@@ -1479,12 +1627,12 @@ static bool gl_layer_frame_init(gl_layer_frame_t* frame, const char* vert, const
     glDeleteShader(sv);
     glDeleteShader(sf);
 
-    GLint succ = 0;
+    int succ = 0;
     glGetProgramiv(frame->pid, GL_LINK_STATUS, &succ);
     if (!succ) {
-        char log[DEF_STR_BUFF_SIZE] = {};
-        glGetProgramInfoLog(frame->pid, DEF_STR_BUFF_SIZE, NULL, log);
-        fprintf(stderr, "cannot link the program: %s\n", log);
+        // char log[DEF_STR_BUFF_SIZE] = {};
+        glGetProgramInfoLog(frame->pid, DEF_STR_BUFF_SIZE, NULL, buff);
+        fprintf(stderr, "cannot link the program: %s\n", buff);
         glDeleteProgram(frame->pid);
         frame->pid = 0;
         return false;
@@ -1493,14 +1641,31 @@ static bool gl_layer_frame_init(gl_layer_frame_t* frame, const char* vert, const
     glCreateVertexArrays(1, &frame->vao);
     glCreateBuffers(1, &frame->vbo);
     glCreateBuffers(1, &frame->ebo);
-    glNamedBufferStorage(frame->vbo, sizeof(vertices), vertices, 0);
-    glNamedBufferStorage(frame->ebo, sizeof(indices), indices, 0);
-    glEnableVertexArrayAttrib(frame->vao, 0);
-    glVertexArrayAttribBinding(frame->vao, 0, 0);
-    glVertexArrayAttribFormat(frame->vao, 0, 2, GL_FLOAT, GL_FALSE, 0);
-    glVertexArrayVertexBuffer(frame->vao, 0, frame->vbo, 0, 2 * sizeof(float));
-    glVertexArrayElementBuffer(frame->vao, frame->ebo);
-    return true;
+    if (frame->vao && frame->vbo && frame->ebo) {
+        glNamedBufferStorage(frame->vbo, sizeof(vertices), vertices, 0);
+        glNamedBufferStorage(frame->ebo, sizeof(indices), indices, 0);
+        glEnableVertexArrayAttrib(frame->vao, 0);
+        glVertexArrayAttribBinding(frame->vao, 0, 0);
+        glVertexArrayAttribFormat(frame->vao, 0, 2, GL_FLOAT, GL_FALSE, 0);
+        glVertexArrayVertexBuffer(frame->vao, 0, frame->vbo, 0, 2 * sizeof(float));
+        glVertexArrayElementBuffer(frame->vao, frame->ebo);
+#ifdef JXLW_DEBUG
+        succ = snprintf(buff, DEF_STR_BUFF_SIZE, "%s Program", name);
+        glObjectLabel(GL_PROGRAM, frame->pid, succ, buff);
+
+        succ = snprintf(buff, DEF_STR_BUFF_SIZE, "%s VAO", name);        
+        glObjectLabel(GL_VERTEX_ARRAY, frame->vao, succ, buff);
+
+        succ = snprintf(buff, DEF_STR_BUFF_SIZE, "%s VBO", name);
+        glObjectLabel(GL_BUFFER, frame->vbo, succ, buff);
+
+        succ = snprintf(buff, DEF_STR_BUFF_SIZE, "%s EBO", name);
+        glObjectLabel(GL_BUFFER, frame->ebo, succ, buff);
+#endif // JXLW_DEBUG
+        return true;
+    }
+    fprintf(stderr, "cannot create the buffer object\n");
+    return false;
 }
 
 typedef struct _gl_renderer gl_renderer_t;
@@ -1587,20 +1752,31 @@ void main() {
     outColor = pic + bg * (1.0 - pic.a);
 })";
     // clang-format on
-    return gl_layer_frame_init(&rdr->present.frame, vert, frag);
+    return gl_layer_frame_init(&rdr->present.frame, vert, frag, "Present");
 }
 
 // sink：每个帧槽一个长度为 2 的纹理数组，第 0 层给背景，第 1 层给图片
 static bool gl_renderer_present_init_sink(gl_renderer_t* rdr, const misc_size_t* extent) {
+#ifdef JXLW_DEBUG
+    char buff[DEF_STR_BUFF_SIZE] = {};
+#endif
     glCreateTextures(GL_TEXTURE_2D_ARRAY, DEF_GL_FRAME_CNT, rdr->present.sink);
-    for (uint32_t i = 0; i < DEF_GL_FRAME_CNT; i++) {
-        glTextureStorage3D(rdr->present.sink[i], 1, GL_RGBA8, (GLsizei)extent->width, (GLsizei)extent->height, 2);
-        glTextureParameteri(rdr->present.sink[i], GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTextureParameteri(rdr->present.sink[i], GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTextureParameteri(rdr->present.sink[i], GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTextureParameteri(rdr->present.sink[i], GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (rdr->present.sink[0] && rdr->present.sink[DEF_GL_FRAME_CNT - 1]) {
+        for (uint32_t i = 0; i < DEF_GL_FRAME_CNT; i++) {
+            glTextureStorage3D(rdr->present.sink[i], 1, GL_RGBA8, (GLsizei)extent->width, (GLsizei)extent->height, 2);
+            glTextureParameteri(rdr->present.sink[i], GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTextureParameteri(rdr->present.sink[i], GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTextureParameteri(rdr->present.sink[i], GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTextureParameteri(rdr->present.sink[i], GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+#ifdef JXLW_DEBUG
+            int len = snprintf(buff, DEF_STR_BUFF_SIZE, "Present Sink %u", i);
+            glObjectLabel(GL_TEXTURE, rdr->present.sink[i], len, buff);
+#endif
+        }
+        return true;
+
     }
-    return true;
+    return false;
 }
 
 static bool gl_renderer_present_init(gl_renderer_t* rdr, const misc_size_t* extent) {
@@ -1632,7 +1808,6 @@ static void gl_renderer_present_draw(gl_renderer_t* rdr, Fl_Gl_Window* win) {
 }
 
 static bool gl_renderer_present_attach_sink(gl_renderer_t* rdr, uint32_t* fbos, uint32_t layer) {
-    // glCreateFramebuffers(DEF_GL_FRAME_CNT, fbos);
     for (uint32_t i = 0; i < DEF_GL_FRAME_CNT; i++)
         glNamedFramebufferTextureLayer(fbos[i], GL_COLOR_ATTACHMENT0, rdr->present.sink[i], 0, layer);
     for (uint32_t i = 0; i < DEF_GL_FRAME_CNT; i++) {
@@ -1662,13 +1837,20 @@ void main() {
     outColor = vec4(vec3(gray), 1.0);
 })";
     // clang-format on
-    return gl_layer_frame_init(&rdr->background.frame, vert, frag);
+    return gl_layer_frame_init(&rdr->background.frame, vert, frag, "Background");
 }
 
 static bool gl_renderer_background_init(gl_renderer_t* rdr) {
     if (gl_renderer_background_init_shader(rdr)) {
         glCreateFramebuffers(DEF_GL_FRAME_CNT, rdr->background.fbo);
         if (gl_renderer_present_attach_sink(rdr, rdr->background.fbo, 0)) {
+#ifdef JXLW_DEBUG
+            char buff[DEF_STR_BUFF_SIZE] = {};
+            for (uint32_t i = 0; i < DEF_GL_FRAME_CNT; i++) {
+                int len = snprintf(buff, DEF_STR_BUFF_SIZE, "Background FBO %u", i);
+                glObjectLabel(GL_FRAMEBUFFER, rdr->background.fbo[i], len, buff);
+            }
+#endif // JXLW_DEBUG
             rdr->background.draw = gl_renderer_background_draw;
             return true;
         }
@@ -1694,7 +1876,7 @@ static void gl_renderer_picture_draw_null(gl_renderer_t* rdr, Fl_Gl_Window* win)
 static void gl_renderer_picture_draw(gl_renderer_t* rdr, Fl_Gl_Window* win);
 typedef struct _gl_renderer_picture_args {
     misc_size_t extent;
-    jxlw_color_format_e format;
+    codec_color_format_e format;
     uint32_t size;
     void* pixs;
 } gl_renderer_picture_args_t;
@@ -1746,7 +1928,10 @@ void main() {
     outColor = vec4(color.rgb * color.a, color.a);
 })";
     // clang-format on
-    if (!gl_layer_frame_init(&rdr->picture.frame, vert, frag)) return false;
+#ifdef JXLW_DEBUG
+    char buff[DEF_STR_BUFF_SIZE] = {};
+#endif
+    if (!gl_layer_frame_init(&rdr->picture.frame, vert, frag, "Picture")) return false;
 
     // UBO 双缓冲：持久映射 + 一致，写完不用 flush
     static const GLbitfield flags = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
@@ -1756,6 +1941,10 @@ void main() {
         glNamedBufferStorage(rdr->picture.ubo[i], align, NULL, flags);
         rdr->picture.mapped[i] = glMapNamedBufferRange(rdr->picture.ubo[i], 0, align, flags);
         if (!rdr->picture.ubo[i] || !rdr->picture.mapped[i]) return false;
+#ifdef JXLW_DEBUG
+        int len = snprintf(buff, DEF_STR_BUFF_SIZE, "Picture UBO %u", i);
+        glObjectLabel(GL_BUFFER, rdr->picture.ubo[i], len, buff);
+#endif
     }
     return true;
 }
@@ -1764,6 +1953,13 @@ static bool gl_renderer_picture_init(gl_renderer_t* rdr) {
     if (gl_renderer_picture_init_shader(rdr)) {
         glCreateFramebuffers(DEF_GL_FRAME_CNT, rdr->picture.fbo);
         if (gl_renderer_present_attach_sink(rdr, rdr->picture.fbo, 1)) {
+#ifdef JXLW_DEBUG
+            char buff[DEF_STR_BUFF_SIZE] = {};
+            for (uint32_t i = 0; i < DEF_GL_FRAME_CNT; i++) {
+                int len = snprintf(buff, DEF_STR_BUFF_SIZE, "Picture FBO %u", i);
+                glObjectLabel(GL_FRAMEBUFFER, rdr->picture.fbo[i], len, buff);
+            }
+#endif // JXLW_DEBUG
             rdr->picture.draw = gl_renderer_picture_draw_null;
             return true;
         }
@@ -1859,7 +2055,9 @@ static bool gl_renderer_picture_update_texture(gl_renderer_t* rdr, const gl_rend
         glTextureParameteri(tid, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTextureParameteri(tid, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     }
-
+#ifdef JXLW_DEBUG
+    glObjectLabel(GL_TEXTURE, tid, -1, "Picture Texture");
+#endif // JXLW_DEBUG
     // 有图片了：这一层从"清空"切到"画图片"
     rdr->picture.draw = gl_renderer_picture_draw;
     rdr->picture.buff.picture.width = args->extent.width;
@@ -1987,6 +2185,7 @@ static void gl_renderer_init(gl_renderer_t* rdr, Fl_Gl_Window* win) {
                 glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
                 glEnable(GL_SAMPLE_SHADING);
                 glMinSampleShading(0.2f);
+#ifdef JXLW_DEBUG
                 glEnable(GL_DEBUG_OUTPUT);
                 glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
                 glDebugMessageCallback([](GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei len, const GLchar* msg, const void* usd) {
@@ -2004,7 +2203,7 @@ static void gl_renderer_init(gl_renderer_t* rdr, Fl_Gl_Window* win) {
                     }
                     fprintf(stdout, "OpenGL: %s\n", msg);
                 }, NULL);
-
+#endif
                 rdr->ctx = win->context();
                 rdr->extent.width = extent.width;
                 rdr->extent.height = extent.height;
@@ -2436,6 +2635,12 @@ class Gui : public Fl_Window {
     enum class state {
         idle, loading, ready, playing, saving
     } st = state::idle;
+
+    // 子线程交给 FLTK 线程的回调数据：事件循环结束之后不会再有人来取，
+    // 关闭窗口的时候要把还在里面的释放掉
+    std::mutex pending_mtx;
+    std::vector<gui_save_done_t*> pending_saves;
+    std::vector<gui_open_data_t*> pending_opens;
 #pragma region actions
     void set_current_frame(uint32_t idx) {
         if (idx < frames.size()) {
@@ -2452,7 +2657,6 @@ class Gui : public Fl_Window {
 
 // 没有打开文件
     void set_state_idle() {
-        // stop_play();
         set_widget_disabled("No file open");
         widgets.btn_open->activate();
         widgets.btn_open->tooltip("Open file");
@@ -2461,36 +2665,44 @@ class Gui : public Fl_Window {
     }
     // 正在打开文件
     void set_state_loading() {
-        // stop_play();
         set_widget_disabled("Please wait...");
         update_message("Please wait...");
         st = state::loading;
     }
+    // 保存按钮的提示：一张图和多张图能存的东西不一样
+    void update_save_tooltip() {
+        if (!widgets.btn_save) return;
+        if (1 < frames.size())
+            widgets.btn_save->tooltip("Save the current frame as the chosen format, or all frames as jxl");
+        else
+            widgets.btn_save->tooltip("Save as the chosen format, jxl by default");
+    }
     // 打开完成：按帧数决定哪些控件可用
     void set_state_ready_core() {
-        // stop_play();
         widgets.preview->activate();
         widgets.btn_open->activate();
         widgets.btn_open->tooltip("Open file");
         if (frames.size()) {
+            // 播放和时长只有多帧的时候用得上，提示两种情况都要有
+            widgets.btn_toggle->tooltip("Play");
+            widgets.duration->tooltip("Frame duration");
             if (1 < frames.size()) {
                 widgets.btn_toggle->activate();
                 widgets.btn_toggle->label("@>");
-                widgets.btn_toggle->tooltip("Play");
 
                 widgets.slider->activate();
                 widgets.slider->range(0.0, frames.size() - 1.0);
 
                 widgets.duration->activate();
-                widgets.duration->tooltip("Frame duration");
             }
             widgets.quality->activate();
             widgets.quality->tooltip("Quality");
             widgets.btn_save->activate();
-            // update_save_tooltip();
+            update_save_tooltip();
         }
         st = state::ready;
-        // update_message();
+        // 还原信息栏和滑块 / 预览的提示：保存的时候它们被改成了 Saving...
+        update_frame_tooltip(curr);
     }
     void set_state_ready(uint32_t idx) {
         if (state::playing == st)
@@ -2582,49 +2794,47 @@ class Gui : public Fl_Window {
     }
 #pragma endregion actions
 #pragma region callbacks
-    // 保存线程的回调：控件和定时器只能在 FLTK 线程里动，把结果送回主线程
-    static void save_notify_cb(convert_worker_args_t* args, bool succ, void* usd) {
-        gui_save_done_t* done = misc_malloc_type(gui_save_done_t);
-        if (!done) {
-            convert_worker_args_free(args);
-            return;
-        }
-        done->gui = static_cast<Gui*>(usd);
-        done->args = args;
-        done->succ = succ;
-        Fl::awake(save_done_cb, done);
-    }
     // FLTK 线程：还原控件和信息栏，成功弹 toast.success，失败弹 toast.error
     static void save_done_cb(void* usd) {
-        gui_save_done_t* done = static_cast<gui_save_done_t*>(usd);
-        if (!done) return;
-        Gui* gui = done->gui;
-        const bool succ = done->succ;
         char buff[DEF_GUI_BUFF_SIZE] = {};
-        std::snprintf(buff, sizeof(buff), "%s：%s", succ ? "保存成功" : "保存失败", done->args && done->args->path ? done->args->path : "");
-        convert_worker_args_free(done->args);
-        misc_free(done);
-
-        if (succ) misc_ding();
-        // 还原 #msg 的内容
-        gui->set_state_ready_core();
-        if (gui->toast) {
-            if (succ) gui->toast->success(buff);
-            else gui->toast->error(buff);
+        convert_worker_args_t* args = static_cast<convert_worker_args_t*>(usd);
+        Gui* gui = static_cast<Gui*>(args->usd);
+        if (args->succ) {
+            std::snprintf(buff, sizeof(buff), "%s：%s", "保存成功", args->path);
+            if (gui->toast)
+                gui->toast->success(buff);
+            misc_ding();
         }
+        else {
+            std::snprintf(buff, sizeof(buff), "%s：%s", "保存失败", args->path);
+            if (gui->toast)
+                gui->toast->error(buff);
+        }
+        gui->set_state_ready_core();
+        convert_worker_args_free(args);
+    }
+    // 保存线程的回调：控件和定时器只能在 FLTK 线程里动，把结果送回主线程
+    static void save_notify_cb(convert_worker_args_t* args, bool succ, void* usd) {
+        args->succ = succ;
+        Fl::awake(save_done_cb, args);
     }
     // FLTK 线程：接管解码结果并刷新控件
     static void open_done_cb(void* usd) {
+        if (!usd) return;
         gui_open_data_t* data = static_cast<gui_open_data_t*>(usd);
-        if (!data) return;
         Gui* gui = data->gui;
         gui->frames = std::move(data->frames);
         gui->set_state_ready(0);
         delete data;
     }
     static void btn_open_cb(Fl_Widget* w, void* usd) {
+#ifdef JXLW_BUILD_WITH_IMGW
+        const char* filters[] = { "*.bmp", "*.jpg", "*.jpeg", "*.jxl", "*.png", "*.qoi", "*.tga", "*.webp" };
+#else
         const char* filters[] = { "*.bmp", "*.jpg", "*.jpeg", "*.jxl", "*.png", "*.tga" };
-
+#endif
+        Gui* gui = static_cast<Gui*>(usd);
+        if (state::loading == gui->st) return;
 #ifdef _WIN32
         auto dir = misc_get_home_path();
         char* picked = tinyfd_openFileDialog("Open images", (char*)dir.get(), misc_array_len(filters), filters, "Images", 1);
@@ -2632,9 +2842,7 @@ class Gui : public Fl_Window {
         char* picked = tinyfd_openFileDialog("Open images", NULL, misc_array_len(filters), filters, "Images", 1);
 #endif
         if (!picked) return;
-        Gui* gui = static_cast<Gui*>(usd);
         char *sp, *token = strtok_r(picked, "|", &sp);
-
         std::vector<misc_string_ptr> files;
         while (token) {
             files.emplace_back(token);
@@ -2658,28 +2866,36 @@ class Gui : public Fl_Window {
 
         char folder[MAX_PATH] = {};
         memcpy(folder, gui->frames[gui->curr]->path.path, gui->frames[gui->curr]->path.name - gui->frames[gui->curr]->path.path);
-        char* path = tinyfd_saveFileDialog("Save", folder, 2, (const char*[]){ "*.jxl", "*.jpg" }, NULL);
+#ifdef JXLW_BUILD_WITH_IMGW
+        const char* filters[] = { "*.jxl", "*.jpg", "*.jpeg", "*.png", "*.webp", "*.qoi", "*.bmp", "*.tga" };
+#else
+        const char* filters[] = { "*.jxl", "*.jpg" };
+#endif
+        char* path = tinyfd_saveFileDialog("Save", folder, (int)misc_array_len(filters), filters, NULL);
         if (!path) return;
+        // 目标格式只看后缀名，认不出来的一律存 jxl（单帧也可以）
+        codec_format_e format = codec_format_from_ext(path);
+        if (!codec_format_can_write(format)) format = CODEC_FORMAT_JXL;
+        // 后缀名要和格式对得上
+        const char* ext = codec_format_ext(format);
         const char* dot = strrchr(path, '.');
-        // 目标格式只看后缀名：.jpg/.jpeg 存当前帧，其它一律存 jxl（单帧也可以）
-        const bool want_jpg = dot && (!misc_strncasecmp(".jpg", dot, 4) || !misc_strncasecmp(".jpeg", dot, 5));
-        jxlw_writer_quality_e quality = (jxlw_writer_quality_e)gui->widgets.quality->value();
-        if (want_jpg) {
-            convert_worker_args_t* args = convert_worker_args_new(quality, 0, path, save_notify_cb, gui);
-            convert_image_to_jpg(gui->frames[gui->curr], args);
+        if (!dot) {
+            const uint32_t len = (uint32_t)strnlen(path, MAX_PATH);
+            std::memcpy(path + len, ext, std::strlen(ext) + 1);
         }
-        else {
-            if (!dot || misc_strncasecmp(".jxl", dot, 4)) {
-                if (!dot) {
-                    uint32_t len = (uint32_t)strnlen(path, MAX_PATH);
-                    std::memcpy(path + len, ".jxl", 5);
-                }
-                else
-                    std::memcpy(path + (dot - path), ".jxl", 5);
-            }
+        else if (misc_strncasecmp(dot, ext, std::strlen(ext) + 1))
+            std::memcpy(path + (dot - path), ext, std::strlen(ext) + 1);
+
+        codec_writer_quality_e quality = (codec_writer_quality_e)gui->widgets.quality->value();
+        if (CODEC_FORMAT_JXL == format) {
+            // jxl 存所有的帧，其它的格式只存当前帧
             const uint32_t duration = 1 < gui->frames.size() ? static_cast<uint32_t>(gui->widgets.duration->value()) : 0;
             convert_worker_args_t* args = convert_worker_args_new(quality, duration, path, save_notify_cb, gui);
-            convert_images_to_jxl(&gui->frames, args);
+            convert_images_to_codec(&gui->frames, args, format);
+        }
+        else {
+            convert_worker_args_t* args = convert_worker_args_new(quality, 0, path, save_notify_cb, gui);
+            convert_image_to_codec(gui->frames[gui->curr], args, format);
         }
         gui->set_state_saving();
     }
@@ -2714,6 +2930,7 @@ class Gui : public Fl_Window {
 
     static void preview_changed_cb(void* usd) {
         Gui* gui = static_cast<Gui*>(usd);
+        if (state::ready != gui->st) return;
         gui->update_frame_tooltip(gui->curr);
     }
 
@@ -2787,15 +3004,25 @@ public:
 
         // 提示框和信息栏都是顶层窗口：它们的构造函数会改写当前的分组，要等控件都加完（end() 之后）再创建
         toast = new GuiToast(this, DEF_GUI_MIN_WIDTH, DEF_GUI_TOAST_HEIGHT);
+        // 关窗口的时候要自己判断能不能关（正在打开 / 保存的时候要问一下）
+        callback(close_cb, this);
         set_state_idle();
     }
-
     ~Gui() {
         delete toast;
+    }
+    static void close_cb(Fl_Widget* w, void* usd) {
+        Gui* gui = static_cast<Gui*>(usd);
+        if (state::loading == gui->st || state::saving == gui->st) {
+            if (!tinyfd_messageBox("Quit", "Background task is running.\nQuit anyway?", "yesno", "question", 0)) 
+                return;
+        }
+        w->hide();
     }
 
     void resize(int x, int y, int w, int h) override {
         Fl_Window::resize(x, y, w, h);
+        if (state::ready != st) return;
         if (toast) toast->sync();
         update_frame_tooltip(curr);
     }

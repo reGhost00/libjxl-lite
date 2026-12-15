@@ -138,32 +138,37 @@ typedef enum _jxlw_color_format : uint32_t {
     JXLW_COLOR_FORMAT_CNT
 } jxlw_color_format_e;
 
-typedef enum _jxlw_codec_type : uint32_t {
-    JXLW_CODEC_TYPE_UNKNOW,
-    JXLW_CODEC_TYPE_JPEG,
-    JXLW_CODEC_TYPE_JXL,
-    JXLW_CODEC_TYPE_CNT
-} jxlw_codec_type_e;
+typedef enum _jxlw_codec_format : uint32_t {
+    JXLW_CODEC_FORMAT_UNKNOW,
+    JXLW_CODEC_FORMAT_JPEG,
+    JXLW_CODEC_FORMAT_JXL,
+    JXLW_CODEC_FORMAT_CNT
+} jxlw_codec_format_e;
+// 旧的名字，保留是为了兼容之前的代码
+#define JXLW_CODEC_TYPE_UNKNOW JXLW_CODEC_FORMAT_UNKNOW
+#define JXLW_CODEC_TYPE_JPEG JXLW_CODEC_FORMAT_JPEG
+#define JXLW_CODEC_TYPE_JXL JXLW_CODEC_FORMAT_JXL
+#define JXLW_CODEC_TYPE_CNT JXLW_CODEC_FORMAT_CNT
 
 JXLW_API jxlw_status_e jxlw_get_last_error();
 /** A short human readable name of a status code, never NULL. */
 JXLW_API const char* jxlw_get_status_string(jxlw_status_e status);
 
-jxlw_codec_type_e jxlw_probe(const uint8_t* buff, uint32_t size);
+jxlw_codec_format_e jxlw_probe(const uint8_t* buff, uint32_t size);
 #pragma endregion // misc
 #pragma region reader
 
-typedef struct _jxlw_reader_args {
-    jxlw_color_format_e format;
-    jxlw_codec_type_e type;
+typedef struct _jxlw_reader_info {
+    jxlw_codec_format_e codec; // the format of the stream
+    jxlw_color_format_e color;  // the number of channels of the pixels
     uint32_t width, height;
     uint32_t frames;       // number of decoded frames, jpeg is 1
     uint32_t duration;     // animation duration in ms, jpeg is 0
-} jxlw_reader_args_t;
+} jxlw_reader_info_t;
 
 // 此结构体兼容 jxlw_frame_t
 typedef struct _jxlw_frame_args {
-    uint32_t width, height, size;
+    uint32_t width, height, ch, size;
 } jxlw_frame_args_t;
 
 typedef struct _jxlw_reader jxlw_reader_t;
@@ -203,25 +208,28 @@ JXLW_API jxlw_reader_t* jxlw_reader_new_from_memory(const uint8_t* buff, uint32_
 //  the caller has to release it with jxlw_free()
 JXLW_API uint8_t* jxlw_reader_read_frame(jxlw_reader_t* rd, uint32_t idx, jxlw_frame_args_t* args);
 
-// Fill `args` with the information of the opened stream.
-JXLW_API bool jxlw_reader_get_args(jxlw_reader_t* rd, jxlw_reader_args_t* args);
+// Fill `info` with the information of the opened stream.
+JXLW_API bool jxlw_reader_query_info(jxlw_reader_t* rd, jxlw_reader_info_t* info);
 
 #pragma endregion // reader
 #pragma region writer
 typedef struct _jxlw_writer jxlw_writer_t;
 typedef enum _jxlw_writer_quality : uint32_t {
-    JXLW_WRITER_QUALITY_LOSSLESS,   // jpeg: equal to HEIGEST
+    JXLW_WRITER_QUALITY_LOSSLESS,   // jpeg: equal to HIGHEST
     JXLW_WRITER_QUALITY_LOWEST,
     JXLW_WRITER_QUALITY_LOW,
     JXLW_WRITER_QUALITY_DEFAULT,
-    JXLW_WRITER_QUALITY_HEIGHT,
-    JXLW_WRITER_QUALITY_HEIGEST,
+    JXLW_WRITER_QUALITY_HIGH,
+    JXLW_WRITER_QUALITY_HIGHEST,
     JXLW_WRITER_QUALITY_CNT
 } jxlw_writer_quality_e;
+// 旧的名字（拼错的）保留
+#define JXLW_WRITER_QUALITY_HEIGHT JXLW_WRITER_QUALITY_HIGH
+#define JXLW_WRITER_QUALITY_HEIGEST JXLW_WRITER_QUALITY_HIGHEST
 
 typedef struct _jxlw_writer_args {
     jxlw_color_format_e format; // the format of the pixels given to jxlw_writer_add_frame()
-    jxlw_codec_type_e type; // the format of the produced stream
+    jxlw_codec_format_e codec;  // the format of the produced stream
     jxlw_writer_quality_e quality;
     uint32_t duration;  // the duration of a frame in ms, jxl only
 } jxlw_writer_args_t;

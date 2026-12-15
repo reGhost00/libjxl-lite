@@ -1,6 +1,6 @@
 /*
- * imgw - the internal interface shared by the dispatch layer (img.c) and the
- * backends (jxlw.c, png.c, qoi.c, fallback.c).
+ * imgw - the internal interface shared by the dispatch layer (imgw.c) and the
+ * backends (jxlw.c, png.c, qoi.c, stb.c, webp.c).
  *
  * The layout of this file mirrors the one of the wrap library (wrap/srcs):
  *   - the log helpers,
@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "img.h"
+#include "imgw.h"
 #pragma region misc
 #pragma region misc_platform_specific
 #ifdef _WIN32
@@ -84,20 +84,13 @@ void imgw_rec_mutex_init(imgw_rec_mutex_t* mtx);
         return val;\
     }} while (0)
 
-#define imgw_return_val_if_malloc_fail(size, val) ({\
-    void* ret = imgw_malloc(size);\
-    if (!ret) {\
-        imgw_set_last_error(IMGW_STATUS_ERR_OUT_OF_MEMORY);\
-        return val;}\
-    ret;})
-
-#define imgw_return_val_if_realloc_fail(ptr, size, val) ({\
-    void* next = imgw_realloc(ptr, size);\
-    if (!next) {\
-        imgw_set_last_error(IMGW_STATUS_ERR_OUT_OF_MEMORY);\
-        return val;}\
-    next;})
-
+// 和 imgw_return_val_if_fail 一样，但是失败的时候还要记下状态码
+#define imgw_return_val_if_fail_status(expr, status, val) do {\
+    if (!(expr)) {\
+        imgw_warning("%s: %s", __func__, #expr);\
+        imgw_set_last_error(status);\
+        return val;\
+    }} while (0)
 #else
 #define imgw_critical(message, ...) imgw_log(IMGW_LOG_LEVEL_CRITICAL, message, ##__VA_ARGS__)
 #define imgw_error(message, ...) imgw_log(IMGW_LOG_LEVEL_ERROR, message, ##__VA_ARGS__)
@@ -108,32 +101,32 @@ void imgw_rec_mutex_init(imgw_rec_mutex_t* mtx);
 #define imgw_return_if_true(expr)
 #define imgw_return_val_if_fail(expr, val)
 #define imgw_return_val_if_true(expr, val)
+#define imgw_return_val_if_fail_status(expr, status, val)
+#endif
 #define imgw_return_val_if_malloc_fail(size, val) ({\
     void* ret = imgw_malloc(size);\
     if (!ret) {\
-        imgw_critical("%s: OOM", __func__);\
+        imgw_set_last_error(IMGW_STATUS_ERR_OUT_OF_MEMORY);\
         return val;}\
     ret;})
-
 #define imgw_return_val_if_realloc_fail(ptr, size, val) ({\
     void* next = imgw_realloc(ptr, size);\
     if (!next) {\
-        imgw_critical("%s: OOM", __func__);\
+        imgw_set_last_error(IMGW_STATUS_ERR_OUT_OF_MEMORY);\
         return val;}\
     next;})
 
-#endif
 void imgw_log(imgw_log_level_e level, const char* message, ...);
-// 记下上一次操作的状态码（img.c 里面的那个是私有的）
+// 记下上一次操作的状态码（imgw.c 里面的那个是私有的）
 void imgw_set_last_error(imgw_status_e status);
 
 #pragma endregion // misc_log
 #pragma region misc_frame
 
 // 一帧图片的字节数：width * height * 通道数
-uint32_t imgw_frame_calc_bytes(uint32_t width, uint32_t height, imgw_color_format_e format);
+// uint32_t imgw_frame_calc_bytes(uint32_t width, uint32_t height, imgw_color_format_e format);
 // 通道数 -> 颜色格式，通道数不对的时候返回 IMGW_COLOR_FORMAT_CNT
-imgw_color_format_e imgw_format_from_channels(uint32_t channels);
+// imgw_color_format_e imgw_format_from_channels(uint32_t channels);
 
 #pragma endregion // misc_frame
 typedef struct _imgw_pixel_info {
@@ -171,25 +164,26 @@ uint8_t* imgw_misc_ga_to_rgba(const uint8_t* src, uint32_t stride);
 #pragma region backend_reader
 
 typedef struct _imgw_reader_backend imgw_reader_backend_t;
-// 把解码好的像素交出来（像素还是后端的所有物）
-typedef const uint8_t* (*pfn_imgw_reader_backend_decode)(imgw_reader_backend_t* be, uint32_t* size);
-// 填写图片的信息
+// 填写图片的信息（第一帧）
 typedef bool (*pfn_imgw_reader_backend_query)(imgw_reader_backend_t* be, imgw_pixel_info_t* info);
-// 把像素的所有权拿走，同时销毁后端
+// 取出第 idx 帧的像素（像素还是后端的所有物）
+typedef const uint8_t* (*pfn_imgw_reader_backend_read_frame)(imgw_reader_backend_t* be, uint32_t idx, imgw_frame_args_t* args);
+// 把像素的所有权拿走，同时销毁后端（只有单帧的后端有）
 typedef uint8_t* (*pfn_imgw_reader_backend_steal)(imgw_reader_backend_t* be, uint32_t* size);
 //
 // 后端的约定：
 //   - 后端是饿汉模式的：创建的时候整个码流就解码完了，
-//     read 只是把已经解码好的像素交出来，
-//   - steal 把像素的所有权交给调用方，同时销毁后端，
+//     read_frame 只是把已经解码好的像素交出来，
 //   - notify 销毁后端，像素也会被一起释放。
 typedef struct _imgw_reader_backend {
     pfn_imgw_notify notify;
     pfn_imgw_reader_backend_query query;
-    pfn_imgw_reader_backend_decode read;
+    pfn_imgw_reader_backend_read_frame read_frame;
     pfn_imgw_reader_backend_steal steal;
-    // 这个后端认识的是哪种格式（用来填写 imgw_info_t::codec）
+    // 这个后端认识的是哪种格式（用来填写 imgw_reader_info_t::codec）
     imgw_codec_format_e codec;
+    uint32_t frames;   // 帧数，单帧的格式是 1
+    uint32_t duration; // 动画总时长（ms），单帧的格式是 0
 } imgw_reader_backend_t;
 
 // 后端认识这个格式就创建，失败返回 NULL
@@ -197,22 +191,33 @@ imgw_reader_backend_t* imgw_reader_backend_jxlw_new(const uint8_t* buff, uint32_
 imgw_reader_backend_t* imgw_reader_backend_png_new(const uint8_t* buff, uint32_t size);
 imgw_reader_backend_t* imgw_reader_backend_qoi_new(const uint8_t* buff, uint32_t size);
 imgw_reader_backend_t* imgw_reader_backend_stb_new(const uint8_t* buff, uint32_t size);
+imgw_reader_backend_t* imgw_reader_backend_webp_new(const uint8_t* buff, uint32_t size);
 
 #pragma endregion // backend_reader
 
 #pragma region backend_writer
+
 typedef struct _imgw_writer_backend imgw_writer_backend_t;
-// 把像素编码成目标格式，返回的缓冲区归调用方所有，大小写入 args->output.size
-typedef uint8_t* (*pfn_imgw_writer_backend_encode)(imgw_writer_backend_t* be, const uint8_t* src, imgw_writer_args_u* args);
+// 写入一帧像素，args 只有 width / height / size 有效
+typedef imgw_status_e (*pfn_imgw_writer_backend_write)(imgw_writer_backend_t* be, const imgw_frame_args_t* args, const uint8_t* frame);
+// 结束编码，取出结果（调用方负责释放），大小写入 size
+typedef uint8_t* (*pfn_imgw_writer_backend_finish)(imgw_writer_backend_t* be, uint32_t* size);
+//
+// 后端的约定：
+//   - write 可以被调用多次（jxl 支持多帧，其它格式只支持一帧），
+//   - finish 结束编码，结果归调用方所有。
 typedef struct _imgw_writer_backend {
     pfn_imgw_notify notify;
-    pfn_imgw_writer_backend_encode encode;
+    pfn_imgw_writer_backend_write write;
+    pfn_imgw_writer_backend_finish finish;
 } imgw_writer_backend_t;
 
-imgw_writer_backend_t* imgw_writer_backend_jxlw_new(imgw_codec_format_e codec);
-imgw_writer_backend_t* imgw_writer_backend_png_new(imgw_codec_format_e codec);
-imgw_writer_backend_t* imgw_writer_backend_qoi_new(imgw_codec_format_e codec);
-imgw_writer_backend_t* imgw_writer_backend_stb_new(imgw_codec_format_e codec);
+// 后端从 args 里面知道自己要处理的是哪种格式，还有质量之类的参数
+imgw_writer_backend_t* imgw_writer_backend_jxlw_new(const imgw_writer_args_t* args);
+imgw_writer_backend_t* imgw_writer_backend_png_new(const imgw_writer_args_t* args);
+imgw_writer_backend_t* imgw_writer_backend_qoi_new(const imgw_writer_args_t* args);
+imgw_writer_backend_t* imgw_writer_backend_stb_new(const imgw_writer_args_t* args);
+imgw_writer_backend_t* imgw_writer_backend_webp_new(const imgw_writer_args_t* args);
 
 #pragma endregion // backend_writer
 #pragma endregion // backend

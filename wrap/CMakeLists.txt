@@ -8,9 +8,6 @@
 
 if(WIN32)
     set(JXLW_ARGS WIN32_LEAN_AND_MEAN NOMINMAX)
-    if (JXLW_FORCE_STD_CALL)
-        list(APPEND JXLW_ARGS JXLW_API_STDCALL)
-    endif()
 else()
     set(JXLW_ARGS)
 endif()
@@ -35,14 +32,19 @@ if (WIN32 AND JXLW_FORCE_STD_CALL)
 endif()
 # The public header lives in this directory.
 target_include_directories(jxlw PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-# The jpegli headers are included as "lib/jpegli/...", so the project root has
-# to be on the include path (private, it must not leak to the users).
-target_include_directories(jxlw PRIVATE ${PROJECT_SOURCE_DIR})
+# # The jpegli headers are included as "lib/jpegli/...", so the project root has
+# # to be on the include path (private, it must not leak to the users).
+# target_include_directories(jxlw PRIVATE ${PROJECT_SOURCE_DIR})
 
 # target_link_libraries(jxlw PUBLIC jxl)
 target_link_libraries(jxlw PRIVATE jxl jpegli-static jxl_threads)
 
+if (JXLW_BUILD_WITH_EXTRA)
+    add_subdirectory(imgw)
+endif()
+
 if (JXLW_BUILD_WITH_TOOLS)
+    add_subdirectory(comm/slim)
     add_subdirectory(tools)
 endif()
 

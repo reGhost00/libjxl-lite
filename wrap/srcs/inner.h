@@ -92,7 +92,7 @@ typedef struct _jxlw_reader_backend {
     jxlw_frame_t* (*read)(struct _jxlw_reader_backend* be, uint32_t idx, jxlw_status_e* err);
     pfn_jxlw_notify notify;
     // 解码之后才能确定的流信息
-    jxlw_color_format_e format;
+    jxlw_color_format_e color;
     uint32_t width, height;
     uint32_t frames;
     uint32_t duration; // 动画总时长（ms）

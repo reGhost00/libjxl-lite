@@ -121,9 +121,9 @@ step2:
 
             format.num_channels = (uint32_t)((bool)info.alpha_bits) + info.num_color_channels;
             if (format.num_channels)
-                jbe->core.format = (jxlw_color_format_e)(format.num_channels - 1);
+                jbe->core.color = (jxlw_color_format_e)(format.num_channels - 1);
             else
-                jbe->core.format = JXLW_COLOR_FORMAT_GRAY;
+                jbe->core.color = JXLW_COLOR_FORMAT_GRAY;
 
             jbe->core.width = info.xsize;
             jbe->core.height = info.ysize;
@@ -146,7 +146,7 @@ step2:
                 total += dur;
             }
 
-            jxlw_frame_jxl_t* f = jxlw_frame_jxl_new(info.xsize, info.ysize, (uint32_t)fs, jbe->core.format, jbe->fs->len, dur);
+            jxlw_frame_jxl_t* f = jxlw_frame_jxl_new(info.xsize, info.ysize, (uint32_t)fs, jbe->core.color, jbe->fs->len, dur);
             if (!f) [[unlikely]] {
                 jxlw_error("jxlw: out of memory");
                 rev = JXLW_STATUS_ERR_OUT_OF_MEMORY;

@@ -17,10 +17,9 @@
 cmake_minimum_required(VERSION 4.0)
 project(libjxl_lite LANGUAGES C CXX)
 
-option(JXLL_BUILD_WITH_TOOLS "build jxll/jxlw/imgw tools" ON)
 option(JXLL_BUILD_WITH_WRAP "build wrap library" ON)
-option(JXLL_BUILD_WITH_WRAP_EX "build the extended image wrapper" ON)
-option(JXLW_BUILD_WITH_TOOLS "build the jxlw command line tools" ON)
+option(JXLW_BUILD_WITH_EXTRA "build the extended image wrapper base on wrap" ON)
+option(JXLW_BUILD_WITH_TOOLS "build the jxlw/imgw testing tools" ON)
 
 option(JXLW_FORCE_STD_CALL "codec export api use __stdcall on window" ON)
 
@@ -94,12 +93,12 @@ add_subdirectory(lib)
 
 #
 # 以下为此仓库新增内容
-if (JXLL_BUILD_WITH_TOOLS OR JXLL_BUILD_WITH_WRAP)
-  file(GLOB JXLL_COMM_SRCS "tools/comm/*.c")
-  set(JXLL_COMM_INCLUDE "${PROJECT_SOURCE_DIR}/tools/comm")
-
-  add_subdirectory("${JXLL_COMM_INCLUDE}/slim")
-  if (JXLL_BUILD_WITH_WRAP)
-    add_subdirectory(wrap)
-  endif()
+if (JXLL_BUILD_WITH_WRAP)
+  file(GLOB JXLW_COMM_SRCS "wrap/comm/*.c")
+  set(JXLW_COMM_INCLUDE "${PROJECT_SOURCE_DIR}/wrap/comm")
+  add_subdirectory("wrap")
+  # add_subdirectory("${JXLL_COMM_INCLUDE}/slim")
+  # if (JXLL_BUILD_WITH_WRAP)
+  #   add_subdirectory(wrap)
+  # endif()
 endif()

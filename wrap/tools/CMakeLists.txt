@@ -10,18 +10,22 @@
 #   if no args provided, show window
 find_package(FLTK REQUIRED)
 
-add_executable(jxlw.convert main.cc ${JXLL_COMM_SRCS})
+add_executable(jxlw.convert main.cc ${JXLW_COMM_SRCS})
 
 target_compile_definitions(jxlw.convert PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX SPNG_USE_MINIZ)
+target_include_directories(jxlw.convert PRIVATE ${JXLW_COMM_INCLUDE} ${FLTK_INCLUDE_DIR})
 
-# 和 jxlw 库一样：Debug 构建打开内存泄漏检测
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     target_compile_definitions(jxlw.convert PRIVATE JXLW_DEBUG)
 endif()
 
-target_include_directories(jxlw.convert PRIVATE ${JXLL_COMM_INCLUDE} ${FLTK_INCLUDE_DIR})
+if (JXLL_BUILD_WITH_WRAP_EX)
+    target_compile_definitions(jxlw.convert PRIVATE JXLW_BUILD_WITH_IMGW)
+    target_link_libraries(jxlw.convert PRIVATE jxlw imgw slim ${FLTK_LIBRARIES})
+else()
+    target_link_libraries(jxlw.convert PRIVATE jxlw slim ${FLTK_LIBRARIES})
+endif()
 
-target_link_libraries(jxlw.convert PRIVATE jxlw slim ${FLTK_LIBRARIES})
 
 # The third party headers are included directly, they have unused functions.
 # if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

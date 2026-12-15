@@ -26,34 +26,6 @@
 #include "jxlw.h"
 
 #pragma region misc
-
-static __thread jxlw_status_e g_last_status = JXLW_STATUS_OK;
-
-JXLW_API jxlw_status_e jxlw_get_last_error() {
-    jxlw_status_e st = g_last_status;
-    g_last_status = JXLW_STATUS_OK;
-    return st;
-}
-/** A short human readable name of a status code, never NULL. */
-JXLW_API const char* jxlw_get_status_string(jxlw_status_e status) {
-    switch (status) {
-    case JXLW_STATUS_OK: return "ok";
-    case JXLW_STATUS_ERR_BAD_ARGUMENT: return "bad argument";
-    case JXLW_STATUS_ERR_DECODE_FAILED: return "decode failed";
-    case JXLW_STATUS_ERR_ENCODE_FAILED: return "encode failed";
-    case JXLW_STATUS_ERR_IO: return "io error";
-    case JXLW_STATUS_ERR_OPERATION_FAILED: return "operation failed";
-    case JXLW_STATUS_ERR_OUT_OF_MEMORY: return "out of memory";
-    case JXLW_STATUS_ERR_OUT_OF_RANGE: return "out of range";
-    case JXLW_STATUS_ERR_UNAVAILABLE: return "operation unavailable";
-    case JXLW_STATUS_ERR_UNKNOW_FORMAT: return "unknown format";
-    case JXLW_STATUS_ERR_UNSUPPORTED: return "operation unsupported";
-    // case JXLW_STATUS_ERR_INTERNAL: return "internal error";
-    default: break;
-    }
-    return "unknown error";
-}
-
 #pragma region misc_alloc
 typedef enum _jxlw_allocator_state : uint32_t {
     E_JXLW_ALLOC_STATE_NONE,
@@ -219,6 +191,8 @@ JXLW_API void jxlw_free(void* ptr) {
 }
 #pragma endregion // misc_alloc
 #pragma region misc_log
+static __thread jxlw_status_e g_last_status = JXLW_STATUS_OK;
+
 static void jxlw_log_default_handler(jxlw_log_level_e level, const char* buffer, void* usd)
 {
     if (JXLW_LOG_LEVEL_CRITICAL == level) {
@@ -256,6 +230,32 @@ void jxlw_log(jxlw_log_level_e level, const char* format, ...)
     va_end(args);
 }
 
+JXLW_API jxlw_status_e jxlw_get_last_error() {
+    jxlw_status_e st = g_last_status;
+    g_last_status = JXLW_STATUS_OK;
+    return st;
+}
+
+/** A short human readable name of a status code, never NULL. */
+JXLW_API const char* jxlw_get_status_string(jxlw_status_e status) {
+    switch (status) {
+    case JXLW_STATUS_OK: return "ok";
+    case JXLW_STATUS_ERR_BAD_ARGUMENT: return "bad argument";
+    case JXLW_STATUS_ERR_DECODE_FAILED: return "decode failed";
+    case JXLW_STATUS_ERR_ENCODE_FAILED: return "encode failed";
+    case JXLW_STATUS_ERR_IO: return "io error";
+    case JXLW_STATUS_ERR_OPERATION_FAILED: return "operation failed";
+    case JXLW_STATUS_ERR_OUT_OF_MEMORY: return "out of memory";
+    case JXLW_STATUS_ERR_OUT_OF_RANGE: return "out of range";
+    case JXLW_STATUS_ERR_UNAVAILABLE: return "operation unavailable";
+    case JXLW_STATUS_ERR_UNKNOW_FORMAT: return "unknown format";
+    case JXLW_STATUS_ERR_UNSUPPORTED: return "operation unsupported";
+    // case JXLW_STATUS_ERR_INTERNAL: return "internal error";
+    default: break;
+    }
+    return "unknown error";
+}
+
 JXLW_API void jxlw_set_log_handler(pfn_jxlw_log_handler handler, void* usd) {
     jxlw_logger = handler ? handler : jxlw_log_default_handler;
     jxlw_logger_usd = usd;
@@ -265,10 +265,8 @@ JXLW_API void jxlw_set_log_handler(pfn_jxlw_log_handler handler, void* usd) {
 #pragma region misc_frame
 
 void jxlw_frame_free(jxlw_frame_t* frame) {
-    // if (!frame || 1 < std::atomic_fetch_sub_explicit(&frame->ref, 1, std::memory_order_release)) return;
     jxlw_free(frame->pixel);
     jxlw_free(frame);
-    // if (frame->notify) frame->notify(frame);
 }
 
 void jxlw_frame_unref(jxlw_frame_t* frame) {
@@ -314,7 +312,7 @@ uint32_t jxlw_frame_calc_bytes(jxlw_frame_t* f) {
 
 #pragma endregion // misc_frame
 #pragma region misc_vfs
-typedef enum _jxlw_file_source_mode {
+typedef enum _jxlw_file_source_mode : uint32_t {
     E_FILE_SOURCE_READ,
     E_FILE_SOURCE_WRITE,
     E_FILE_SOURCE_CNT
@@ -355,11 +353,14 @@ static int32_t jxlw_file_source_write(const uint8_t* buff, uint32_t bytes, void*
 static int32_t jxlw_file_source_seek(int32_t offset, jxlw_file_seek_e whence, void* usd) {
     jxlw_file_source_t* src = (jxlw_file_source_t*)usd;
     if (src && INVALID_HANDLE_VALUE != src->hwnd) {
-        LARGE_INTEGER res, target = {
-            .QuadPart = offset
-        };
-        if (SetFilePointerEx(src->hwnd, target, &res, whence))
+        LARGE_INTEGER res, target = { .QuadPart = offset };
+        if (SetFilePointerEx(src->hwnd, target, &res, whence)) {
+            if (res.QuadPart < 0 || INT32_MAX < res.QuadPart) [[unlikely]] {
+                g_last_status = JXLW_STATUS_ERR_OUT_OF_RANGE;
+                return -1;
+            }
             return (int32_t)(res.QuadPart & ~0u);
+        }       
     }
     g_last_status = JXLW_STATUS_ERR_IO;
     return -1;
@@ -576,7 +577,7 @@ static int32_t jxlw_mem_source_write(const uint8_t* buff, uint32_t bytes, void* 
             return -1;
         }
         uint32_t need = src->pos + bytes;
-        if (need > src->size && UINT32_MAX - 15 > need) {
+        if (need > src->size && UINT32_MAX - 15 > need) [[likely]] {
             need = jxlw_calc_align_size(need);
             uint8_t* grown = (uint8_t*)jxlw_realloc(src->buff, need);
             if (!grown) [[unlikely]] {
@@ -650,7 +651,6 @@ static bool jxlw_mem_source_init_take(jxlw_mem_source_t* src, uint8_t* buff, uin
         g_last_status = JXLW_STATUS_ERR_BAD_ARGUMENT;
         return false;
     }
-
     static const jxlw_vfs_source_t defs = {
         .read = jxlw_mem_source_read,
         .write = jxlw_mem_source_write,
@@ -690,13 +690,13 @@ struct jxlw_vfs_source_guard {
 
 #pragma endregion // misc_vfs
 
-jxlw_codec_type_e jxlw_probe(const uint8_t* buff, uint32_t size) {
+jxlw_codec_format_e jxlw_probe(const uint8_t* buff, uint32_t size) {
     if (buff && 2 < size && UINT32_MAX > size) {
-        if (0xff == buff[0] && 0xd8 == buff[1]) return JXLW_CODEC_TYPE_JPEG;
+        if (0xff == buff[0] && 0xd8 == buff[1]) return JXLW_CODEC_FORMAT_JPEG;
         JxlSignature sig = JxlSignatureCheck(buff, size);
-        if (JXL_SIG_CODESTREAM == sig || JXL_SIG_CONTAINER == sig) return JXLW_CODEC_TYPE_JXL;
+        if (JXL_SIG_CODESTREAM == sig || JXL_SIG_CONTAINER == sig) return JXLW_CODEC_FORMAT_JXL;
     }
-    return JXLW_CODEC_TYPE_UNKNOW;
+    return JXLW_CODEC_FORMAT_UNKNOW;
 }
 
 #pragma endregion // misc
@@ -706,7 +706,7 @@ typedef struct _jxlw_reader {
     jxlw_reader_backend_t* be;
     // jxlw_vfs_source_t src;  // 源的拷贝，销毁的时候用它来关闭源
     // void* usd;              // 源的用户数据
-    jxlw_codec_type_e type;
+    jxlw_codec_format_e codec;
     std::atomic_uint_fast32_t ref;
 } jxlw_reader_t;
 
@@ -792,10 +792,10 @@ JXLW_API jxlw_reader_t* jxlw_reader_new(const jxlw_vfs_source_t* src, void* usd)
         return NULL;
     }
 
-    jxlw_codec_type_e type = JXLW_CODEC_TYPE_JPEG;
+    jxlw_codec_format_e codec = JXLW_CODEC_FORMAT_JPEG;
     jxlw_reader_backend_t* be = jxlw_reader_jpeg_backend_new(buff.get(), size);
     if (!be) {
-        type = JXLW_CODEC_TYPE_JXL;
+        codec = JXLW_CODEC_FORMAT_JXL;
         be = jxlw_reader_jxl_backend_new(buff.get(), size);
         if (!be) {
             g_last_status = JXLW_STATUS_ERR_UNKNOW_FORMAT;
@@ -805,7 +805,7 @@ JXLW_API jxlw_reader_t* jxlw_reader_new(const jxlw_vfs_source_t* src, void* usd)
 
     jxlw_reader_t* rd = static_cast<jxlw_reader_t*>(jxlw_malloc(sizeof(jxlw_reader_t)));
     std::atomic_init(&rd->ref, 1);
-    rd->type = type;
+    rd->codec = codec;
     rd->be = be;
     return rd;
 }
@@ -854,6 +854,7 @@ JXLW_API uint8_t* jxlw_reader_read_frame(jxlw_reader_t* rd, uint32_t idx, jxlw_f
         if (args) {
             args->width = f->width;
             args->height = f->height;
+            args->ch = 1 + (uint32_t)f->format;
             args->size = f->size;
         }
         pixel = (uint8_t*)jxlw_malloc(f->size);
@@ -866,18 +867,18 @@ JXLW_API uint8_t* jxlw_reader_read_frame(jxlw_reader_t* rd, uint32_t idx, jxlw_f
     return pixel;
 }
 
-JXLW_API bool jxlw_reader_get_args(jxlw_reader_t* rd, jxlw_reader_args_t* args) {
-    if (!(rd && rd->be && args)) [[unlikely]] {
+JXLW_API bool jxlw_reader_query_info(jxlw_reader_t* rd, jxlw_reader_info_t* info) {
+    if (!(rd && rd->be && info)) [[unlikely]] {
         g_last_status = JXLW_STATUS_ERR_BAD_ARGUMENT;
         return false;
     }
     // 尺寸和格式在创建 reader 的时候解码出来了
-    args->format = rd->be->format;
-    args->type = rd->type;
-    args->width = rd->be->width;
-    args->height = rd->be->height;
-    args->frames = rd->be->frames;
-    args->duration = rd->be->duration;
+    info->codec = rd->codec;
+    info->color = rd->be->color;
+    info->width = rd->be->width;
+    info->height = rd->be->height;
+    info->frames = rd->be->frames;
+    info->duration = rd->be->duration;
     return true;
 }
 #pragma endregion // reader
@@ -924,7 +925,7 @@ JXLW_API jxlw_writer_t* jxlw_writer_new(const jxlw_writer_args_t* args) {
         return NULL;
     }
     std::memset((void*)wr, 0, sizeof(jxlw_writer_t));
-    if (JXLW_CODEC_TYPE_JPEG != args->type)
+    if (JXLW_CODEC_FORMAT_JPEG != args->codec)
         wr->be = jxlw_writer_jxl_backend_new(args);
     else
         wr->be = jxlw_writer_jpeg_backend_new(args);
@@ -1020,7 +1021,8 @@ JXLW_API uint8_t* jxlw_writer_unref_to_bytes(jxlw_writer_t* wr, uint32_t* size) 
     jxlw_status_e st = jxlw_writer_unref(wr, &src.core, &src);
     // 缓冲区的所有权交给调用方，这里不能释放
     uint8_t* buff = src.buff;
-    uint32_t len = src.size;
+    // size 是对齐之后的容量，pos 才是写进去的长度
+    const uint32_t len = src.pos;
     src.buff = NULL;
     src.size = 0;
     jxlw_mem_source_destroy(&src);

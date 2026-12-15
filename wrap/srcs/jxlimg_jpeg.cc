@@ -158,7 +158,7 @@ static jxlw_status_e jxlw_reader_jpeg_decode(jxlw_reader_jpeg_backend_t* jbe, co
     jpegli_finish_decompress(&jbe->cinfo);
 
     jbe->frame = f;
-    jbe->core.format = ff;
+    jbe->core.color = ff;
     jbe->core.width = jbe->cinfo.output_width;
     jbe->core.height = jbe->cinfo.output_height;
     jbe->core.frames = 1;
