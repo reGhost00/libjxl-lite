@@ -61,32 +61,39 @@ void imgw_rec_mutex_init(imgw_rec_mutex_t* mtx);
 #define imgw_debug(message, ...) imgw_log(IMGW_LOG_LEVEL_DEBUG, message, ##__VA_ARGS__)
 
 #define imgw_return_if_fail(expr) do {\
-    if (!(expr)) {\
+    if (__builtin_expect(!(expr), 0)) {\
         imgw_warning("%s: %s", __func__, #expr);\
         return;\
     }} while (0)
 
 #define imgw_return_if_true(expr) do {\
-    if (expr) {\
+    if (__builtin_expect(!!(expr), 0)) {\
         imgw_warning("%s: %s", __func__, #expr);\
         return;\
     }} while (0)
 
 #define imgw_return_val_if_fail(expr, val) do {\
-    if (!(expr)) {\
+    if (__builtin_expect(!(expr), 0)) {\
         imgw_warning("%s: %s", __func__, #expr);\
         return val;\
     }} while (0)
 
 #define imgw_return_val_if_true(expr, val) do {\
-    if (expr) {\
+    if (__builtin_expect(!!(expr), 0)) {\
         imgw_warning("%s: %s", __func__, #expr);\
         return val;\
     }} while (0)
 
 // 和 imgw_return_val_if_fail 一样，但是失败的时候还要记下状态码
 #define imgw_return_val_if_fail_status(expr, status, val) do {\
-    if (!(expr)) {\
+    if (__builtin_expect(!(expr), 0)) {\
+        imgw_warning("%s: %s", __func__, #expr);\
+        imgw_set_last_error(status);\
+        return val;\
+    }} while (0)
+
+#define imgw_return_val_if_true_status(expr, status, val) do {\
+    if (__builtin_expect(!!(expr), 0)) {\
         imgw_warning("%s: %s", __func__, #expr);\
         imgw_set_last_error(status);\
         return val;\
@@ -102,23 +109,24 @@ void imgw_rec_mutex_init(imgw_rec_mutex_t* mtx);
 #define imgw_return_val_if_fail(expr, val)
 #define imgw_return_val_if_true(expr, val)
 #define imgw_return_val_if_fail_status(expr, status, val)
+#define imgw_return_val_if_true_status(expr, status, val)
 #endif
 #define imgw_return_val_if_malloc_fail(size, val) ({\
     void* ret = imgw_malloc(size);\
-    if (!ret) {\
+    if (__builtin_expect(!ret, 0)) {\
         imgw_set_last_error(IMGW_STATUS_ERR_OUT_OF_MEMORY);\
         return val;}\
     ret;})
 #define imgw_return_val_if_realloc_fail(ptr, size, val) ({\
     void* next = imgw_realloc(ptr, size);\
-    if (!next) {\
+    if (__builtin_expect(!next, 0)) {\
         imgw_set_last_error(IMGW_STATUS_ERR_OUT_OF_MEMORY);\
         return val;}\
     next;})
 
 void imgw_log(imgw_log_level_e level, const char* message, ...);
 // 记下上一次操作的状态码（imgw.c 里面的那个是私有的）
-void imgw_set_last_error(imgw_status_e status);
+imgw_status_e imgw_set_last_error(imgw_status_e status);
 
 #pragma endregion // misc_log
 #pragma region misc_frame
@@ -133,6 +141,9 @@ typedef struct _imgw_pixel_info {
     imgw_color_format_e format;
     uint32_t width, height, size;
 } imgw_pixel_info_t;
+
+#define IMGW_LIKELY(expr) __builtin_expect(!!(expr), 1)
+#define IMGW_UNLIKELY(expr) __builtin_expect(!!(expr), 0)
 
 #define imgw_calc_align_size(size) (((size) + 15) & ~15)
 #define imgw_array_len(arr) (sizeof(arr) / sizeof(arr[0]))
@@ -166,19 +177,21 @@ uint8_t* imgw_misc_ga_to_rgba(const uint8_t* src, uint32_t stride);
 typedef struct _imgw_reader_backend imgw_reader_backend_t;
 // 填写图片的信息（第一帧）
 typedef bool (*pfn_imgw_reader_backend_query)(imgw_reader_backend_t* be, imgw_pixel_info_t* info);
-// 取出第 idx 帧的像素（像素还是后端的所有物）
-typedef const uint8_t* (*pfn_imgw_reader_backend_read_frame)(imgw_reader_backend_t* be, uint32_t idx, imgw_frame_args_t* args);
-// 把像素的所有权拿走，同时销毁后端（只有单帧的后端有）
+// 取出第 idx 帧的像素
+typedef uint8_t* (*pfn_imgw_reader_backend_read)(imgw_reader_backend_t* be, uint32_t idx, imgw_frame_args_t* args);
+// 把像素的所有权拿走，同时销毁后端
 typedef uint8_t* (*pfn_imgw_reader_backend_steal)(imgw_reader_backend_t* be, uint32_t* size);
 //
 // 后端的约定：
-//   - 后端是饿汉模式的：创建的时候整个码流就解码完了，
+//   - 大部分后端是饿汉模式的：创建的时候整个码流就解码完了，
 //     read_frame 只是把已经解码好的像素交出来，
+//   - jxlw 和 webp 是懒汉模式的：创建的时候只解析容器，
+//     read_frame 的时候才解码那一帧，
 //   - notify 销毁后端，像素也会被一起释放。
 typedef struct _imgw_reader_backend {
     pfn_imgw_notify notify;
     pfn_imgw_reader_backend_query query;
-    pfn_imgw_reader_backend_read_frame read_frame;
+    pfn_imgw_reader_backend_read read;
     pfn_imgw_reader_backend_steal steal;
     // 这个后端认识的是哪种格式（用来填写 imgw_reader_info_t::codec）
     imgw_codec_format_e codec;

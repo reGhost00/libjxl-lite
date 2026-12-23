@@ -10075,7 +10075,7 @@ namespace Hoard {
 
 #if defined(_WIN32)
 
-  extern __declspec(thread) TheCustomHeapType * theTLAB;
+  extern thread_local TheCustomHeapType * theTLAB;
 
   inline TheCustomHeapType * hoard_thread_heap() {
     TheCustomHeapType * t = theTLAB;

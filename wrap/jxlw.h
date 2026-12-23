@@ -173,6 +173,7 @@ typedef struct _jxlw_frame_args {
 
 typedef struct _jxlw_reader jxlw_reader_t;
 
+JXLW_API void jxlw_reader_free(jxlw_reader_t* rd);
 /**
  * Decrement the reference counter, destroys the reader when it reaches 0.
  */
@@ -198,7 +199,7 @@ JXLW_API jxlw_reader_t* jxlw_reader_new(const jxlw_vfs_source_t* src, void* usd)
 JXLW_API jxlw_reader_t* jxlw_reader_new_from_file(const char* path);
 // Create a reader from a memory buffer. The buffer is copied.
 // The buffer is decoded completely before this function returns.
-JXLW_API jxlw_reader_t* jxlw_reader_new_from_memory(const uint8_t* buff, uint32_t size);
+JXLW_API jxlw_reader_t* jxlw_reader_new_from_blob(const uint8_t* buff, uint32_t size);
 //
 //  jxl:
 //  read `idx` frame bitmap and return. fill `args` if available
@@ -253,6 +254,7 @@ JXLW_API jxlw_writer_t* jxlw_writer_ref(jxlw_writer_t* wr);
 // call this multi time will output jxl
 JXLW_API jxlw_status_e jxlw_writer_add_frame(jxlw_writer_t* wr, jxlw_frame_args_t* args, const uint8_t* buff);
 
+JXLW_API void jxlw_writer_free(jxlw_writer_t* wr);
 /**
  * Encode the collected frames, write them to `src` and release the writer.
  *
@@ -304,8 +306,8 @@ inline auto reader_new_from_file(const char* path) {
     return reader_ptr(jxlw_reader_new_from_file(path));
 }
 
-inline auto reader_new_from_memory(const uint8_t* buff, uint32_t size) {
-    return reader_ptr(jxlw_reader_new_from_memory(buff, size));
+inline auto reader_new_from_blob(const uint8_t* buff, uint32_t size) {
+    return reader_ptr(jxlw_reader_new_from_blob(buff, size));
 }
 
 inline auto reader_read_frame(reader_ptr &rd, uint32_t idx, jxlw_frame_args_t* args) {

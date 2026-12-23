@@ -19,11 +19,11 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     target_compile_definitions(jxlw.convert PRIVATE JXLW_DEBUG)
 endif()
 
-if (JXLL_BUILD_WITH_WRAP_EX)
+if (JXLW_BUILD_WITH_IMGW)
     target_compile_definitions(jxlw.convert PRIVATE JXLW_BUILD_WITH_IMGW)
-    target_link_libraries(jxlw.convert PRIVATE jxlw imgw slim ${FLTK_LIBRARIES})
+    target_link_libraries(jxlw.convert PRIVATE imgw ${JXLW_MEMORY_POOL_TARGET} ${FLTK_LIBRARIES})
 else()
-    target_link_libraries(jxlw.convert PRIVATE jxlw slim ${FLTK_LIBRARIES})
+    target_link_libraries(jxlw.convert PRIVATE jxlw ${JXLW_MEMORY_POOL_TARGET} ${FLTK_LIBRARIES})
 endif()
 
 

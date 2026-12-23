@@ -1,29 +1,35 @@
 /*
  * webp - the WebP backend, built on top of wpl (the bundled single-file libwebp).
  *
- * The animation of the webp is not supported by wpl, so a webp file has
- * exactly one frame.
+ * The reader is lazy, like the jxlw one: when the backend is created only the
+ * container is parsed (the number of the frames and the size of the canvas),
+ * the pixels are decoded when the frame is asked for.  An animation has more
+ * than one frame, they are handed out one by one, see
+ * imgw_reader_read_frame().  The pixels of a frame are always rgba, it is the
+ * only layout wpl produces.
+ *
+ * The encoder collects the frames and encodes them at the end: one frame is a
+ * still image, more than one frame is an animation, like jxl does.
  */
+#include <string.h>
+
 #include "imgw.h"
 #include "inner.h"
-#include "wpl.h"
-
-#include <string.h>
+#include "webplite.h"
 
 #pragma region reader
 
 typedef struct _imgw_reader_backend_webp {
     imgw_reader_backend_t parent;
-    imgw_pixel_info_t info;
-    uint8_t* pixels;
+    imgw_pixel_info_t info;   // 画布的信息
+    wpl_decoder_t* dec;       // 解码器，帧是按需解码的
 } imgw_reader_backend_webp_t;
 
 static void imgw_reader_backend_webp_free(void* be) {
-    imgw_reader_backend_webp_t* backend = (imgw_reader_backend_webp_t*)be;
-    if (backend) {
-        imgw_free(backend->pixels);
-        imgw_free(backend);
-    }
+    if (!be) return;
+    imgw_reader_backend_webp_t* wbe = (imgw_reader_backend_webp_t*)be;
+    wpl_decoder_unref(wbe->dec);
+    imgw_free(wbe);
 }
 
 static bool imgw_reader_backend_webp_query(imgw_reader_backend_t* be, imgw_pixel_info_t* info) {
@@ -32,89 +38,72 @@ static bool imgw_reader_backend_webp_query(imgw_reader_backend_t* be, imgw_pixel
     return true;
 }
 
-// 第 idx 帧的像素，返回的是一份拷贝，调用者要用 imgw_free 释放它
-static const uint8_t* imgw_reader_backend_webp_read_frame(imgw_reader_backend_t* be, uint32_t idx, imgw_frame_args_t* args) {
+static uint8_t* imgw_reader_backend_webp_read(imgw_reader_backend_t* be, uint32_t idx, imgw_frame_args_t* args) {
     imgw_return_val_if_fail(be, NULL);
-    imgw_reader_backend_webp_t* backend = (imgw_reader_backend_webp_t*)be;
-    if (idx) {
+    imgw_reader_backend_webp_t* wbe = (imgw_reader_backend_webp_t*)be;
+    if (IMGW_UNLIKELY(!wbe->dec || idx >= wbe->parent.frames)) {
         imgw_set_last_error(IMGW_STATUS_ERR_OUT_OF_RANGE);
         return NULL;
     }
-    if (!backend->pixels || !backend->info.size) return NULL;
-    uint8_t* copy = (uint8_t*)imgw_malloc(backend->info.size);
-    if (!copy) {
-        imgw_set_last_error(IMGW_STATUS_ERR_OUT_OF_MEMORY);
+    wpl_frame_info_t finfo = {};
+    uint8_t* pixs = wpl_decoder_read_frame(wbe->dec, idx, &finfo);
+    if (IMGW_UNLIKELY(!pixs || !finfo.size)) {
+        if (pixs) wpl_free(pixs);
+        imgw_warning("[imgw]webp: decode failed: %s", wpl_get_status_string(wpl_get_last_error()));
+        imgw_set_last_error(IMGW_STATUS_ERR_DECODE_FAILED);
         return NULL;
     }
-    memcpy(copy, backend->pixels, backend->info.size);
     if (args) {
-        args->width = backend->info.width;
-        args->height = backend->info.height;
-        args->ch = 1u + (uint32_t)backend->info.format;
-        args->size = backend->info.size;
+        args->width = finfo.width;
+        args->height = finfo.height;
+        args->ch = finfo.ch;
+        args->size = finfo.size;
     }
-    return copy;
+    return pixs;
 }
 
 static uint8_t* imgw_reader_backend_webp_steal(imgw_reader_backend_t* be, uint32_t* size) {
     imgw_return_val_if_fail(be, NULL);
-    imgw_reader_backend_webp_t* backend = (imgw_reader_backend_webp_t*)be;
-    uint8_t* pixels = backend->pixels;
-    if (size) *size = backend->info.size;
-    backend->pixels = NULL;
-    imgw_free(backend);
-    return pixels;
+    imgw_frame_args_t args = {};
+    uint8_t* pixs = imgw_reader_backend_webp_read(be, 0, &args);
+    if (pixs && args.size && size) *size = args.size;
+    imgw_reader_backend_webp_free(be);
+    return pixs;
 }
 
 imgw_reader_backend_t* imgw_reader_backend_webp_new(const uint8_t* buff, uint32_t size) {
-    if (!buff || 12 > size || memcmp(buff, "RIFF", 4) || memcmp(buff + 8, "WEBP", 4))
-        return NULL;
-    wp_decoder_t* decoder = wp_decoder_new(buff, size);
-    if (!decoder) {
+    imgw_return_val_if_fail(buff && size && IMGW_DEF_BUFF_SIZE_MIN < size, NULL);
+    // RIFF....WEBP
+    if (12 > size || memcmp(buff, "RIFF", 4) || memcmp(buff + 8, "WEBP", 4)) return NULL;
+
+    imgw_reader_backend_webp_t* wbe = imgw_return_val_if_malloc_fail(sizeof(imgw_reader_backend_webp_t), NULL);
+    memset(wbe, 0, sizeof(imgw_reader_backend_webp_t));
+
+    wpl_decoder_t* dec = wpl_decoder_new_from_blob(buff, size);
+    if (!dec) {
+        imgw_warning("[imgw]webp: cannot read the stream: %s", wpl_get_status_string(wpl_get_last_error()));
         imgw_set_last_error(IMGW_STATUS_ERR_DECODE_FAILED);
+        imgw_free(wbe);
         return NULL;
     }
-    wpl_misc_args_t args = { 0 };
-    uint8_t* decoded = wp_decoder_free(decoder, &args);
-    if (!decoded || !args.width || !args.height || (3 != args.channels && 4 != args.channels)) {
-        if (decoded) wpl_misc_free(decoded);
-        imgw_set_last_error(IMGW_STATUS_ERR_DECODE_FAILED);
-        return NULL;
-    }
-    if (args.size > UINT32_MAX) {
-        wpl_misc_free(decoded);
-        imgw_set_last_error(IMGW_STATUS_ERR_OUT_OF_RANGE);
-        return NULL;
-    }
-    imgw_reader_backend_webp_t* backend = (imgw_reader_backend_webp_t*)imgw_return_val_if_malloc_fail(sizeof(imgw_reader_backend_webp_t), NULL);
-    if (!backend) {
-        wpl_misc_free(decoded);
-        imgw_set_last_error(IMGW_STATUS_ERR_OUT_OF_MEMORY);
-        return NULL;
-    }
-    uint8_t* pixels = (uint8_t*)imgw_malloc(args.size);
-    if (!pixels) {
-        imgw_free(backend);
-        wpl_misc_free(decoded);
-        imgw_set_last_error(IMGW_STATUS_ERR_OUT_OF_MEMORY);
-        return NULL;
-    }
-    memcpy(pixels, decoded, args.size);
-    wpl_misc_free(decoded);
-    memset(backend, 0, sizeof(imgw_reader_backend_webp_t));
-    backend->parent.notify = imgw_reader_backend_webp_free;
-    backend->parent.query = imgw_reader_backend_webp_query;
-    backend->parent.read_frame = imgw_reader_backend_webp_read_frame;
-    backend->parent.steal = imgw_reader_backend_webp_steal;
-    backend->parent.codec = IMGW_CODEC_FORMAT_WEBP;
-    backend->parent.frames = 1;
-    backend->parent.duration = 0;
-    backend->info.format = (3 == args.channels) ? IMGW_COLOR_FORMAT_RGB : IMGW_COLOR_FORMAT_RGBA;
-    backend->info.width = args.width;
-    backend->info.height = args.height;
-    backend->info.size = args.size;
-    backend->pixels = pixels;
-    return (imgw_reader_backend_t*)backend;
+    wpl_decoder_info_t dinfo;
+    wpl_decoder_query_info(dec, &dinfo);
+
+    wbe->parent.notify = imgw_reader_backend_webp_free;
+    wbe->parent.query = imgw_reader_backend_webp_query;
+    wbe->parent.read = imgw_reader_backend_webp_read;
+    wbe->parent.steal = imgw_reader_backend_webp_steal;
+    wbe->parent.codec = IMGW_CODEC_FORMAT_WEBP;
+    wbe->parent.frames = dinfo.frames;
+    // 每一帧的平均时长（ms），静态图是 0
+    wbe->parent.duration = dinfo.duration;
+
+    wbe->info.format = IMGW_COLOR_FORMAT_RGBA;
+    wbe->info.width = dinfo.width;
+    wbe->info.height = dinfo.height;
+    wbe->info.size = dinfo.width * dinfo.height * 4u;
+    wbe->dec = dec;
+    return (imgw_reader_backend_t*)wbe;
 }
 
 #pragma endregion // reader
@@ -122,107 +111,119 @@ imgw_reader_backend_t* imgw_reader_backend_webp_new(const uint8_t* buff, uint32_
 
 typedef struct _imgw_writer_backend_webp {
     imgw_writer_backend_t parent;
-    imgw_writer_quality_e quality;
-    uint32_t channels;   // 像素的通道数，由 writer args 的 format 决定
-    uint8_t* data;
-    uint32_t size;
+    wpl_encoder_t* enc;   // 编码器，帧是收集起来最后一起编码的
 } imgw_writer_backend_webp_t;
 
+static uint8_t* imgw_writer_backend_webp_finish(imgw_writer_backend_t* be, uint32_t* size);
+
 static void imgw_writer_backend_webp_free(void* be) {
-    imgw_writer_backend_webp_t* backend = (imgw_writer_backend_webp_t*)be;
-    if (backend) {
-        imgw_free(backend->data);
-        imgw_free(backend);
-    }
+    if (!be) return;
+    imgw_writer_backend_webp_t* wbe = (imgw_writer_backend_webp_t*)be;
+    wpl_encoder_unref(wbe->enc);
+    imgw_free(wbe);
 }
 
-// webp 只有一帧
-static imgw_status_e imgw_writer_backend_webp_write(imgw_writer_backend_t* be, const imgw_frame_args_t* args, const uint8_t* frame) {
-    imgw_return_val_if_fail(be && args && frame, IMGW_STATUS_ERR_BAD_ARGUMENT);
-    imgw_writer_backend_webp_t* backend = (imgw_writer_backend_webp_t*)be;
-    if (backend->data) {
-        imgw_error("webp: the format does not support more than one frame");
-        imgw_set_last_error(IMGW_STATUS_ERR_UNSUPPORTED);
-        return IMGW_STATUS_ERR_UNSUPPORTED;
-    }
-    uint32_t channels = backend->channels;
-    if (!args->width || !args->height || !channels || 4 < channels) {
-        imgw_set_last_error(IMGW_STATUS_ERR_BAD_ARGUMENT);
-        return IMGW_STATUS_ERR_BAD_ARGUMENT;
-    }
-    uint8_t* converted = NULL;
-    const uint8_t* pixels = frame;
-    const uint32_t count = args->width * args->height;
-    // webp 只有 rgb 和 rgba 两种
-    if (1 == channels) {
-        pixels = converted = imgw_misc_g_to_rgb(frame, count);
-        channels = 3;
-    } else if (2 == channels) {
-        pixels = converted = imgw_misc_ga_to_rgba(frame, count);
-        channels = 4;
-    }
-    if (!pixels) return IMGW_STATUS_ERR_OUT_OF_MEMORY;
+// 编码器已经释放了
+static imgw_status_e imgw_writer_backend_webp_done(imgw_writer_backend_t* be, const imgw_frame_args_t* args, const uint8_t* frame) {
+    imgw_warning("[imgw]webp: the encoder has been released");
+    return imgw_set_last_error(IMGW_STATUS_ERR_OPERATION_FAILED);
+}
 
-    wpl_misc_args_t wpl = {
+static uint8_t* imgw_writer_backend_webp_null(imgw_writer_backend_t* be, uint32_t* size) {
+    imgw_warning("[imgw]webp: No data");
+    imgw_set_last_error(IMGW_STATUS_ERR_OPERATION_FAILED);
+    return NULL;
+}
+
+// 收集一帧，多帧就是 webp 的动画
+static imgw_status_e imgw_writer_backend_webp_work(imgw_writer_backend_t* be, const imgw_frame_args_t* args, const uint8_t* frame) {
+    imgw_return_val_if_fail(be && args && frame, IMGW_STATUS_ERR_BAD_ARGUMENT);
+    imgw_writer_backend_webp_t* wbe = (imgw_writer_backend_webp_t*)be;
+    if (IMGW_UNLIKELY(!wbe->enc)) {
+        imgw_warning("[imgw]webp: the encoder has been released");
+        return imgw_set_last_error(IMGW_STATUS_ERR_OPERATION_FAILED);
+    }
+    if (IMGW_UNLIKELY(!args->ch || 4 < args->ch)) {
+        imgw_warning("[imgw]webp: invalid channel %u", args->ch);
+        return imgw_set_last_error(IMGW_STATUS_ERR_BAD_ARGUMENT);
+    }
+    const uint64_t need = (uint64_t)args->width * args->height * args->ch;
+    if (IMGW_UNLIKELY(!need || UINT32_MAX < need || need != args->size)) {
+        imgw_warning("[imgw]webp: size out of range or invalid: need: %lu != size: %lu", need, args->size);
+        return imgw_set_last_error(IMGW_STATUS_ERR_BAD_ARGUMENT);
+    }
+    const wpl_frame_info_t finfo = {
         .width = args->width,
         .height = args->height,
-        .channels = channels,
-        .quality = (wpl_misc_quality_e)backend->quality,
+        .ch = args->ch,
+        .size = args->size,
     };
-    wp_encoder_t* encoder = wp_encoder_new(pixels, &wpl);
-    imgw_free(converted);
-    if (!encoder) {
-        imgw_error("webp: %s", wpl_misc_last_error());
-        imgw_set_last_error(IMGW_STATUS_ERR_ENCODE_FAILED);
-        return IMGW_STATUS_ERR_ENCODE_FAILED;
+    if (WPL_STATUS_OK != wpl_encoder_add_frame(wbe->enc, frame, &finfo)) {
+        imgw_error("[imgw]webp: cannot add the frame: %s", wpl_get_status_string(wpl_get_last_error()));
+        return imgw_set_last_error(IMGW_STATUS_ERR_ENCODE_FAILED);
     }
-    uint32_t size = 0;
-    uint8_t* encoded = wp_encoder_free(encoder, &size);
-    if (!encoded || !size) {
-        if (encoded) wpl_misc_free(encoded);
-        imgw_set_last_error(IMGW_STATUS_ERR_ENCODE_FAILED);
-        return IMGW_STATUS_ERR_ENCODE_FAILED;
-    }
-    // 拷到 imgw 的内存里，调用者用 imgw_free 释放
-    uint8_t* copy = (uint8_t*)imgw_malloc(size);
-    if (!copy) {
-        wpl_misc_free(encoded);
-        imgw_set_last_error(IMGW_STATUS_ERR_OUT_OF_MEMORY);
-        return IMGW_STATUS_ERR_OUT_OF_MEMORY;
-    }
-    memcpy(copy, encoded, size);
-    wpl_misc_free(encoded);
-    backend->data = copy;
-    backend->size = size;
-    return IMGW_STATUS_OK;
+    be->finish = imgw_writer_backend_webp_finish;
+    return imgw_set_last_error(IMGW_STATUS_OK);
 }
 
+// 编码收集到的帧，一帧是静态图，多帧是动画
 static uint8_t* imgw_writer_backend_webp_finish(imgw_writer_backend_t* be, uint32_t* size) {
     imgw_return_val_if_fail(be, NULL);
-    imgw_writer_backend_webp_t* backend = (imgw_writer_backend_webp_t*)be;
-    uint8_t* data = backend->data;
-    if (!data || !backend->size) {
+    imgw_writer_backend_webp_t* wbe = (imgw_writer_backend_webp_t*)be;
+    wpl_encoder_t* enc = wbe->enc;
+    wbe->enc = NULL;
+    be->notify = imgw_free;
+    be->write = imgw_writer_backend_webp_done;
+    be->finish = imgw_writer_backend_webp_null;
+    if (!enc) {
+        imgw_warning("[imgw]webp: No data");
+        imgw_set_last_error(IMGW_STATUS_ERR_OPERATION_FAILED);
+        return NULL;
+    }
+    uint32_t sz = 0;
+    uint8_t* encoded = wpl_encoder_unref_to_blob(enc, &sz);
+    if (!encoded || !sz) {
+        // 编码失败的时候编码器不会被销毁
+        wpl_encoder_unref(enc);
+        imgw_error("[imgw]webp: encode failed: %s", wpl_get_status_string(wpl_get_last_error()));
         imgw_set_last_error(IMGW_STATUS_ERR_ENCODE_FAILED);
         return NULL;
     }
-    if (size) *size = backend->size;
-    backend->data = NULL;
-    backend->size = 0;
-    return data;
+
+    uint8_t* copy = (uint8_t*)imgw_malloc(sz);
+    if (!copy) {
+        wpl_free(encoded);
+        imgw_set_last_error(IMGW_STATUS_ERR_OUT_OF_MEMORY);
+        return NULL;
+    }
+    memcpy(copy, encoded, sz);
+    wpl_free(encoded);
+    if (size) *size = sz;
+    return copy;
 }
 
 imgw_writer_backend_t* imgw_writer_backend_webp_new(const imgw_writer_args_t* args) {
-    if (!args || IMGW_CODEC_FORMAT_WEBP != args->codec) return NULL;
-    imgw_writer_backend_webp_t* backend = (imgw_writer_backend_webp_t*)imgw_return_val_if_malloc_fail(sizeof(imgw_writer_backend_webp_t), NULL);
-    if (!backend) return NULL;
-    // imgw_malloc 不会清零，后端靠 data / size 判断是不是已经写过
-    memset(backend, 0, sizeof(imgw_writer_backend_webp_t));
-    backend->parent.notify = imgw_writer_backend_webp_free;
-    backend->parent.write = imgw_writer_backend_webp_write;
-    backend->parent.finish = imgw_writer_backend_webp_finish;
-    backend->quality = args->quality;
-    backend->channels = 1u + (uint32_t)args->format;
-    return (imgw_writer_backend_t*)backend;
+    imgw_return_val_if_true_status(!args || IMGW_CODEC_FORMAT_WEBP != args->codec, IMGW_STATUS_ERR_BAD_ARGUMENT, NULL);
+    imgw_writer_backend_webp_t* wbe = imgw_return_val_if_malloc_fail(sizeof(imgw_writer_backend_webp_t), NULL);
+    memset(wbe, 0, sizeof(imgw_writer_backend_webp_t));
+
+    wpl_encoder_config_t conf = {
+        .quality = (wpl_quality_e)args->quality,
+        .effort = 4,
+        .duration = args->duration,
+    };
+    wpl_encoder_t* enc = wpl_encoder_new(&conf);
+    if (!enc) {
+        imgw_warning("[imgw]webp: cannot create the encoder: %s", wpl_get_status_string(wpl_get_last_error()));
+        imgw_set_last_error(IMGW_STATUS_ERR_OUT_OF_MEMORY);
+        imgw_free(wbe);
+        return NULL;
+    }
+    wbe->parent.notify = imgw_writer_backend_webp_free;
+    wbe->parent.write = imgw_writer_backend_webp_work;
+    wbe->parent.finish = imgw_writer_backend_webp_null;
+    wbe->enc = enc;
+    return (imgw_writer_backend_t*)wbe;
 }
 
 #pragma endregion // writer

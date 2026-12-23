@@ -44,7 +44,7 @@ namespace Hoard {
 // DLL that is loaded dynamically after the threads it will serve have
 // started. That is irrelevant here (this is a static library linked into
 // the executable), and it is why upstream could not use it.
-__declspec(thread) TheCustomHeapType *theTLAB = nullptr;
+thread_local TheCustomHeapType *theTLAB = nullptr;
 
 // ── Thread teardown ────────────────────────────────────────────────────────
 //
@@ -67,7 +67,7 @@ __declspec(thread) TheCustomHeapType *theTLAB = nullptr;
 // it must not go through the allocator it belongs to, and it must stay at
 // a fixed address for the life of the thread. 1456 bytes today; the
 // buffer is sized from the type so it tracks any future change.
-__declspec(thread) double tlabBuffer[(sizeof(TheCustomHeapType) / sizeof(double)) + 1];
+thread_local double tlabBuffer[(sizeof(TheCustomHeapType) / sizeof(double)) + 1];
 
 // Registered so that the TLAB is flushed when the thread exits. The
 // destructor is declared here and defined below, because it needs the

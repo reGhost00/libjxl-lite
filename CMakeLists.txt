@@ -17,13 +17,19 @@
 cmake_minimum_required(VERSION 4.0)
 project(libjxl_lite LANGUAGES C CXX)
 
-option(JXLL_BUILD_WITH_WRAP "build wrap library" ON)
-option(JXLW_BUILD_WITH_EXTRA "build the extended image wrapper base on wrap" ON)
+option(JXLL_BUILD_WITH_WRAP "build wrap library: jxlw" ON)
+option(JXLW_BUILD_WITH_IMGW "build the extended wrap library base on wrap" OFF)
+option(JXLW_BUILD_WITH_HOARD "build jxlw/imgw with memory pool: slim Hoard" OFF)
+option(JXLW_BUILD_WITH_RPMALLOC "build jxlw/imgw with memory pool: rpmalloc. this support android" ON)
 option(JXLW_BUILD_WITH_TOOLS "build the jxlw/imgw testing tools" ON)
+
+if (JXLW_BUILD_WITH_HOARD AND JXLW_BUILD_WITH_RPMALLOC)
+    message(FATAL_ERROR "JXLW_BUILD_WITH_HOARD and JXLW_BUILD_WITH_RPMALLOC cannot be enabled at the same time")
+endif()
 
 option(JXLW_FORCE_STD_CALL "codec export api use __stdcall on window" ON)
 
-
+set(JXLW_BUILD_WITH_IMGW ON)
 set(JPEGXL_ENABLE_SKCMS ON CACHE BOOL "" FORCE)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
@@ -97,8 +103,4 @@ if (JXLL_BUILD_WITH_WRAP)
   file(GLOB JXLW_COMM_SRCS "wrap/comm/*.c")
   set(JXLW_COMM_INCLUDE "${PROJECT_SOURCE_DIR}/wrap/comm")
   add_subdirectory("wrap")
-  # add_subdirectory("${JXLL_COMM_INCLUDE}/slim")
-  # if (JXLL_BUILD_WITH_WRAP)
-  #   add_subdirectory(wrap)
-  # endif()
 endif()

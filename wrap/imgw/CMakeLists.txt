@@ -24,10 +24,10 @@ target_compile_definitions(imgw PRIVATE ${IMGW_ARGS})
 if (WIN32 AND JXLW_FORCE_STD_CALL)
     target_compile_definitions(jxlw PUBLIC JXLW_API_STDCALL)
 endif()
-
+if(JXLW_MEMORY_POOL_TARGET)
+    target_link_libraries(imgw PRIVATE jxlw webplite ${JXLW_MEMORY_POOL_TARGET})
+else()
+    target_link_libraries(imgw PRIVATE jxlw webplite)
+endif()
 target_include_directories(imgw PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-
 target_include_directories(imgw PRIVATE ${JXLW_COMM_INCLUDE})
-
-target_link_libraries(imgw PRIVATE jxlw)
-

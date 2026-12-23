@@ -23,10 +23,11 @@
  * The interface is the one of jxlw (see wrap/jxlw.h): the same eager reader
  * and eager writer model, the same status codes and the same VFS.  On top of
  * that imgw supports more formats (png, qoi, webp, bmp and tga) and it can
- * decode every frame of an animation (jxl), see imgw_reader_read_frame().
+ * decode every frame of an animation (jxl and webp), see imgw_reader_read_frame().
  *
- * The reader is eager: the whole stream is decoded while the reader is
- * created, so a failure is reported by imgw_reader_new*() and not later.
+ * The reader is eager: the whole stream is read and parsed while the reader
+ * is created, so a failure is reported by imgw_reader_new*() and not later.
+ * The frames of an animation are decoded one by one, when they are asked for.
  * The writer is the other way around: the pixels are given to the writer
  * and the whole stream is encoded when the writer is released, see
  * imgw_writer_unref_to_bytes() and imgw_writer_unref_to_file().
@@ -222,9 +223,6 @@ IMGW_API imgw_reader_t* imgw_reader_new(const imgw_vfs_source_t* src, void* usd)
 /** Create a reader from a file.  The path is UTF-8 encoded. */
 IMGW_API imgw_reader_t* imgw_reader_new_from_file(const char* path);
 /** Create a reader from a memory buffer.  The buffer is copied. */
-IMGW_API imgw_reader_t* imgw_reader_new_from_memory(const uint8_t* buff, uint32_t size);
-// The two functions below are the old names of the ones above.
-IMGW_API imgw_reader_t* imgw_reader_new_from_path(const char* path);
 IMGW_API imgw_reader_t* imgw_reader_new_from_blob(const uint8_t* buff, uint32_t size);
 
 /** Create a reader with one specific backend.
@@ -247,11 +245,6 @@ IMGW_API imgw_reader_t* imgw_reader_new_webp(const imgw_vfs_source_t* src, void*
 IMGW_API uint8_t* imgw_reader_read_frame(imgw_reader_t* rd, uint32_t idx, imgw_frame_args_t* args);
 /** Fill `out` with the description of the decoded stream. */
 IMGW_API bool imgw_reader_query_info(imgw_reader_t* rd, imgw_reader_info_t* out);
-/** Take the pixels of the first frame and destroy the reader.
- *
- * The buffer belongs to the caller, it has to be released with imgw_free().
- */
-IMGW_API uint8_t* imgw_reader_unref_to_blob(imgw_reader_t* rd, uint32_t* size);
 
 #pragma endregion // reader
 #pragma region writer
@@ -273,7 +266,7 @@ typedef struct _imgw_writer_args {
     imgw_color_format_e format; // the format of the pixels given to imgw_writer_add_frame()
     imgw_codec_format_e codec;  // the format of the produced stream
     imgw_writer_quality_e quality;
-    uint32_t duration;  // the duration of a frame in ms, jxl only
+    uint32_t duration;  // the duration of a frame in ms, jxl and webp only
 } imgw_writer_args_t;
 
 /** Create a writer.
@@ -285,7 +278,7 @@ typedef struct _imgw_writer_args {
  * `args->format` is the format of the pixels given to
  * imgw_writer_add_frame(), `args->codec` is the format of the produced
  * stream.  JPEG only supports gray and rgb, so an alpha channel is dropped
- * when the target is JPEG.  Only jxl supports more than one frame.
+ * when the target is JPEG.  Only jxl and webp support more than one frame.
  */
 IMGW_API imgw_writer_t* imgw_writer_new(const imgw_writer_args_t* args);
 
@@ -298,7 +291,7 @@ IMGW_API void imgw_writer_free(imgw_writer_t* wr);
 /** Add a frame to the writer.
  *
  * The pixels are copied, the caller keeps the ownership of the buffer.
- * Only jxl supports more than one frame, the other formats report
+ * Only jxl and webp support more than one frame, the other formats report
  * IMGW_STATUS_ERR_UNSUPPORTED.
  */
 IMGW_API imgw_status_e imgw_writer_add_frame(imgw_writer_t* wr, imgw_frame_args_t* args, const uint8_t* buff);
@@ -348,8 +341,8 @@ inline auto reader_new_from_file(const char* path) {
     return reader_ptr(imgw_reader_new_from_file(path));
 }
 
-inline auto reader_new_from_memory(const uint8_t* buff, uint32_t size) {
-    return reader_ptr(imgw_reader_new_from_memory(buff, size));
+inline auto reader_new_from_blob(const uint8_t* buff, uint32_t size) {
+    return reader_ptr(imgw_reader_new_from_blob(buff, size));
 }
 
 inline auto reader_read_frame(reader_ptr& rd, uint32_t idx, imgw_frame_args_t* args) {

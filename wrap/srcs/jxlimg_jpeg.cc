@@ -130,9 +130,8 @@ static jxlw_status_e jxlw_reader_jpeg_decode(jxlw_reader_jpeg_backend_t* jbe, co
     const uint64_t need = (uint64_t)jbe->cinfo.output_width * (uint64_t)jbe->cinfo.output_height * (uint64_t)comps;
     if (UINT32_MAX < need) [[unlikely]] return JXLW_STATUS_ERR_OUT_OF_RANGE;
 
-    uint8_t* pixel = static_cast<uint8_t*>(jxlw_malloc(need));
-    if (!pixel) [[unlikely]] return JXLW_STATUS_ERR_OUT_OF_MEMORY;
-    jxlw_frame_args_t fargs = { jbe->cinfo.output_width, jbe->cinfo.output_height, (uint32_t)need };
+    uint8_t* pixel = (uint8_t*)jxlw_return_val_if_malloc_fail(need, JXLW_STATUS_ERR_OUT_OF_MEMORY);
+    jxlw_frame_args_t fargs = { jbe->cinfo.output_width, jbe->cinfo.output_height, comps, (uint32_t)need };
     jxlw_frame_t* f = jxlw_frame_new_take(ff, &fargs, pixel);
     if (!f) [[unlikely]] {
         jxlw_free(pixel);
@@ -188,8 +187,7 @@ jxlw_reader_backend_t* jxlw_reader_jpeg_backend_new(const uint8_t* buff, uint32_
     if (!buff || 2 > size) [[unlikely]] return NULL;
     if (0xFF != buff[0] || 0xD8 != buff[1]) return NULL;
 
-    jxlw_reader_jpeg_backend_t* jbe = static_cast<jxlw_reader_jpeg_backend_t*>(jxlw_malloc(sizeof(jxlw_reader_jpeg_backend_t)));
-    if (!jbe) [[unlikely]] return NULL;
+    jxlw_reader_jpeg_backend_t* jbe = jxlw_return_val_if_malloc_type_fail(jxlw_reader_jpeg_backend_t);
     std::memset(jbe, 0, sizeof(jxlw_reader_jpeg_backend_t));
     jbe->core.notify = jxlw_reader_jpeg_backend_free_default;
     // 饿汉模式：整个码流在这里就解码完了
@@ -197,6 +195,7 @@ jxlw_reader_backend_t* jxlw_reader_jpeg_backend_new(const uint8_t* buff, uint32_
         jbe->core.read = jxlw_reader_jpeg_read;
         return (jxlw_reader_backend_t*)jbe;    
     }
+    jxlw_warning("jxlw: jpeg decode failed");
     jbe->core.notify(jbe);
     return NULL;
 }
@@ -204,134 +203,92 @@ jxlw_reader_backend_t* jxlw_reader_jpeg_backend_new(const uint8_t* buff, uint32_
 #pragma endregion // reader
 #pragma region writer
 
-typedef struct _jxlw_writer_jpeg_backend {
-    jxlw_backend_writer_t core;
-    jxlw_writer_args_t args;
+typedef struct _jxlw_writer_backend_jpg {
+    jxlw_writer_backend_t core;
     jxlw_jpeg_error_mgr_t jerr;
     struct jpeg_compress_struct cinfo;
-    uint32_t width, height, size;
     uint8_t* dst;
-    // 源数据和 jpeg 的通道数不一样的时候（去掉 alpha 通道）用的行缓冲
-    uint8_t* pack;
-    size_t pack_size;
-} jxlw_writer_jpeg_backend_t;
+    uint32_t quality;
+    uint32_t size;
+} jxlw_writer_backend_jpg_t;
 
-static void jxlw_writer_jpeg_backend_free_default(void* usd) {
-    if (!usd) [[unlikely]] return;
-    jxlw_writer_jpeg_backend_t* jbe = (jxlw_writer_jpeg_backend_t*)usd;
+static void jxlw_writer_backend_jpg_free(void* be) {
+    if (!be) return;
+    jxlw_writer_backend_jpg_t* jbe = static_cast<jxlw_writer_backend_jpg_t*>(be);
     jpegli_destroy_compress(&jbe->cinfo);
-    jxlw_free(jbe->pack);
-    jxlw_free(jbe);
-}
-
-static void jxlw_writer_jpeg_backend_free_ready(void* usd) {
-    if (!usd) [[unlikely]] return;
-    jxlw_writer_jpeg_backend_t* jbe = (jxlw_writer_jpeg_backend_t*)usd;
     jxlw_free(jbe->dst);
-    jxlw_writer_jpeg_backend_free_default(usd);
+    jxlw_free(be);
 }
 
-static uint8_t* jxlw_writer_jpeg_finish_done(jxlw_backend_writer_t* be, jxlw_frame_args_t* args) {
-    jxlw_writer_jpeg_backend_t* jbe = (jxlw_writer_jpeg_backend_t*)be;
-    if (jbe->dst && jbe->size) {
-        uint8_t* pix = (uint8_t*)jxlw_malloc(jbe->size);
-        if (!pix) [[unlikely]] return NULL;
-        std::memcpy(pix, jbe->dst, jbe->size);
-        args->width = jbe->width;
-        args->height = jbe->height;
-        args->size = jbe->size;
-        return pix;
-    }
+// 还没有写进任何一帧
+static uint8_t* jxlw_writer_backend_jpg_finish_null(jxlw_writer_backend_t* be, uint32_t* size) {
+    jxlw_error("jxlw: null jpg finish operate");
     return NULL;
 }
 
-static uint8_t* jxlw_writer_jpeg_finish_padding(jxlw_backend_writer_t* be, jxlw_frame_args_t* args) {
-    jxlw_error("jxlw: operator not available\n");
-    return NULL;
+// 编码已经结束，结果也交出去了
+static jxlw_status_e jxlw_writer_backend_jpg_write_null(jxlw_writer_backend_t* be, const jxlw_frame_args_t* args, const uint8_t* frame) {
+    jxlw_error("jxlw: null jpg write operate");
+    return JXLW_STATUS_ERR_OPERATION_FAILED;
 }
 
-static jxlw_status_e jxlw_writer_jpeg_write_done(jxlw_backend_writer_t* be, const jxlw_frame_args_t* args, const uint8_t* frame) {
-    jxlw_error("jxlw: jpeg does not support multi frames\n");
+// jpeg 只有一帧
+static jxlw_status_e jxlw_writer_backend_jpg_write_done(jxlw_writer_backend_t* be, const jxlw_frame_args_t* args, const uint8_t* frame) {
+    jxlw_error("jxlw: jpeg does not support multi frames");
     return JXLW_STATUS_ERR_UNSUPPORTED;
 }
 
-static jxlw_status_e jxlw_writer_jpeg_write_working(jxlw_backend_writer_t* be, const jxlw_frame_args_t* args, const uint8_t* frame) {
+static uint8_t* jxlw_writer_backend_jpg_finish(jxlw_writer_backend_t* be, uint32_t* size) {
+    jxlw_writer_backend_jpg_t* jbe = (jxlw_writer_backend_jpg_t*)be;
+    if (!jbe->dst || !jbe->size) [[unlikely]] return NULL;
+    // 结果交给调用方，后端不再持有它
+    uint8_t* data = jbe->dst;
+    *size = jbe->size;
+    jbe->dst = NULL;
+    jbe->size = 0;
+    jbe->core.write = jxlw_writer_backend_jpg_write_null;
+    jbe->core.finish = jxlw_writer_backend_jpg_finish_null;
+    return data;
+}
+
+// 编码一帧 rgb 像素，jpegli 只吃 rgb。
+// setjmp / longjmp 只留在这个函数里面：这里没有带析构函数的对象，
+// 整帧的临时缓冲由调用者持有，longjmp 回来之后调用者照样能释放它。
+static jxlw_status_e jxlw_writer_backend_jpg_encode(jxlw_writer_backend_jpg_t* jbe, const jxlw_frame_args_t* args, const uint8_t* frame) {
     static const uint32_t def_quality_map[] = { 95, 20, 40, 60, 80, 95 };
-    jxlw_writer_jpeg_backend_t* jbe = (jxlw_writer_jpeg_backend_t*)be;
-    if (!(be && frame && args)) [[unlikely]] return JXLW_STATUS_ERR_BAD_ARGUMENT;
-    if (!args->width || !args->height) [[unlikely]] return JXLW_STATUS_ERR_BAD_ARGUMENT;
-
-    // 源数据的通道数：gray=1，gray+alpha=2，rgb=3，rgb+alpha=4
-    const uint32_t src_channels = 1u + (uint32_t)jbe->args.format;
-    // jpeg 只有灰度和 YCbCr 两种，alpha 通道要丢掉
-    const bool gray = JXLW_COLOR_FORMAT_RGB > jbe->args.format;
-    const uint32_t dst_channels = gray ? 1u : 3u;
-
-    jbe->cinfo.image_width = args->width;
-    jbe->cinfo.image_height = args->height;
-    jbe->cinfo.input_components = dst_channels;
-    jbe->cinfo.in_color_space = gray ? JCS_GRAYSCALE : JCS_RGB;
-
-    const uint64_t need = (uint64_t)args->width * (uint64_t)args->height * (uint64_t)src_channels;
-    if (UINT32_MAX < need || args->size < need) [[unlikely]] return JXLW_STATUS_ERR_BAD_ARGUMENT;
-
     if (setjmp(jbe->jerr.jmp)) {
         jxlw_error("jpegli: %s", jbe->jerr.message);
         return JXLW_STATUS_ERR_ENCODE_FAILED;
     }
 
+    jbe->cinfo.image_width = args->width;
+    jbe->cinfo.image_height = args->height;
+    if (1 == args->ch) {
+        jbe->cinfo.input_components = 1;
+        jbe->cinfo.in_color_space = JCS_GRAYSCALE;
+    }
+    else {
+        jbe->cinfo.input_components = 3;
+        jbe->cinfo.in_color_space = JCS_RGB;
+    }
+    
+    jpegli_set_defaults(&jbe->cinfo);
+    jpegli_set_quality(&jbe->cinfo, def_quality_map[jbe->quality], 1);
+
     uint8_t* buff = NULL;
     unsigned long out_size = 0;
-    const size_t src_stride = (size_t)args->width * src_channels;
-    const size_t dst_stride = (size_t)args->width * dst_channels;
-    JSAMPROW rows[JXLW_JPEG_ROWS];
-    jbe->width = args->width;
-    jbe->height = args->height;
-    jpegli_set_defaults(&jbe->cinfo);
-    jpegli_set_quality(&jbe->cinfo, def_quality_map[jbe->args.quality], 1);
     jpegli_mem_dest(&jbe->cinfo, &buff, &out_size);
     jpegli_start_compress(&jbe->cinfo, 1);
 
-    // 源数据带 alpha 的时候，要先把颜色通道挑出来，jpegli 只吃没有 alpha 的行
-    if (src_channels != dst_channels) {
-        jxlw_free(jbe->pack);
-        jbe->pack = NULL;
-        jbe->pack_size = (size_t)JXLW_JPEG_ROWS * dst_stride;
-        jbe->pack = (uint8_t*)jxlw_malloc(jbe->pack_size);
-        if (!jbe->pack) [[unlikely]] return JXLW_STATUS_ERR_OUT_OF_MEMORY;
-    }
-
+    const size_t stride = (size_t)args->width * jbe->cinfo.input_components;
+    JSAMPROW rows[JXLW_JPEG_ROWS];
     while (jbe->cinfo.next_scanline < jbe->cinfo.image_height) {
         JDIMENSION remaining = jbe->cinfo.image_height - jbe->cinfo.next_scanline;
         JDIMENSION num = remaining > JXLW_JPEG_ROWS ? JXLW_JPEG_ROWS : remaining;
         // 行的起点是 next_scanline，jpegli 会按照这个偏移来取数据
-        const uint8_t* src = frame + (size_t)jbe->cinfo.next_scanline * src_stride;
-        if (jbe->pack) {
-            for (JDIMENSION i = 0; i < num; i++) {
-                const uint8_t* s = src + (size_t)i * src_stride;
-                uint8_t* d = jbe->pack + (size_t)i * dst_stride;
-                if (gray) {
-                    for (uint32_t x = 0; x < args->width; x++) {
-                        d[x] = s[(size_t)x * src_channels];
-                    }
-                }
-                else {
-                    for (uint32_t x = 0; x < args->width; x++) {
-                        const uint8_t* p = s + (size_t)x * src_channels;
-                        d[x * 3 + 0] = p[0];
-                        d[x * 3 + 1] = p[1];
-                        d[x * 3 + 2] = p[2];
-                    }
-                }
-            }
-            for (JDIMENSION i = 0; i < num; i++) {
-                rows[i] = (JSAMPROW)(jbe->pack + (size_t)i * dst_stride);
-            }
-        }
-        else {
-            for (JDIMENSION i = 0; i < num; i++) {
-                rows[i] = (JSAMPROW)(src + (size_t)i * src_stride);
-            }
+        const uint8_t* src = frame + (size_t)jbe->cinfo.next_scanline * stride;
+        for (JDIMENSION i = 0; i < num; i++) {
+            rows[i] = (JSAMPROW)(src + (size_t)i * stride);
         }
         const JDIMENSION prev = jbe->cinfo.next_scanline;
         jpegli_write_scanlines(&jbe->cinfo, rows, num);
@@ -353,19 +310,49 @@ static jxlw_status_e jxlw_writer_jpeg_write_working(jxlw_backend_writer_t* be, c
         std::memcpy(jbe->dst, buff, jbe->size);
         std::free(buff);
     }
-
-    jbe->core.write = jxlw_writer_jpeg_write_done;
-    jbe->core.finish = jxlw_writer_jpeg_finish_done;
-    jbe->core.notify = jxlw_writer_jpeg_backend_free_ready;
     return JXLW_STATUS_OK;
 }
 
-jxlw_backend_writer_t* jxlw_writer_jpeg_backend_new(const jxlw_writer_args_t* args) {
-    if (!args) [[unlikely]] return NULL;
+static jxlw_status_e jxlw_writer_backend_jpg_working(jxlw_writer_backend_t* be, const jxlw_frame_args_t* args, const uint8_t* frame) {
+    if (!(be && frame && args && args->width && args->height)) [[unlikely]] return JXLW_STATUS_ERR_BAD_ARGUMENT;
+    if (!args->ch || 4 < args->ch) [[unlikely]] return JXLW_STATUS_ERR_BAD_ARGUMENT;
+    const uint64_t need = (uint64_t)args->width * args->height * args->ch;
+    if (UINT32_MAX < need) [[unlikely]] return JXLW_STATUS_ERR_OUT_OF_RANGE;
 
-    jxlw_writer_jpeg_backend_t* jbe = static_cast<jxlw_writer_jpeg_backend_t*>(jxlw_malloc(sizeof(jxlw_writer_jpeg_backend_t)));
-    if (!jbe) [[unlikely]] return NULL;
-    std::memset(jbe, 0, sizeof(jxlw_writer_jpeg_backend_t));
+    jxlw_writer_backend_jpg_t* jbe = (jxlw_writer_backend_jpg_t*)be;
+    if (jbe->quality > JXLW_WRITER_QUALITY_HEIGEST) jbe->quality = JXLW_WRITER_QUALITY_HEIGEST;
+    jxlw_status_e status = JXLW_STATUS_ERR_OUT_OF_MEMORY;
+    if (2 == args->ch || 4 == args->ch) {
+        uint8_t* buff = NULL;
+        uint32_t stride = args->width * args->height;
+        if (2 == args->ch)
+            buff = jxlw_misc_ga_to_rgb(frame, stride);
+        else
+            buff = jxlw_misc_rgba_to_rgb(frame, stride);
+        if (buff) [[likely]] {
+            jxlw_frame_args_t carg = {
+                .width = args->width,
+                .height = args->height,
+                .ch = 3
+            };
+            status = jxlw_writer_backend_jpg_encode(jbe, &carg, buff);
+            jxlw_free(buff);
+        }
+    }
+    else
+        status = jxlw_writer_backend_jpg_encode(jbe, args, frame);
+    if (JXLW_STATUS_OK != status) [[unlikely]] return status;
+
+    jbe->core.write = jxlw_writer_backend_jpg_write_done;
+    jbe->core.finish = jxlw_writer_backend_jpg_finish;
+    return JXLW_STATUS_OK;
+}
+
+jxlw_writer_backend_t* jxlw_writer_backend_jpg_new(const jxlw_writer_args_t* args) {
+    if (!args || JXLW_CODEC_FORMAT_JPEG != args->codec) [[unlikely]] return NULL;
+
+    jxlw_writer_backend_jpg_t* jbe = jxlw_return_val_if_malloc_type_fail(jxlw_writer_backend_jpg_t);
+    std::memset(jbe, 0, sizeof(jxlw_writer_backend_jpg_t));
     if (setjmp(jbe->jerr.jmp)) {
         jxlw_error("jpegli: %s", jbe->jerr.message);
         jpegli_destroy_compress(&jbe->cinfo);
@@ -375,11 +362,11 @@ jxlw_backend_writer_t* jxlw_writer_jpeg_backend_new(const jxlw_writer_args_t* ar
     jxlw_jpeg_set_error_mgr(&jbe->jerr, &jbe->cinfo.err);
     jpegli_create_compress(&jbe->cinfo);
 
-    std::memcpy(&jbe->args, args, sizeof(jxlw_writer_args_t));
-    jbe->core.write = jxlw_writer_jpeg_write_working;
-    jbe->core.finish = jxlw_writer_jpeg_finish_padding;
-    jbe->core.notify = jxlw_writer_jpeg_backend_free_default;
-    return (jxlw_backend_writer_t*)jbe;
+    jbe->core.notify = jxlw_writer_backend_jpg_free;
+    jbe->core.write = jxlw_writer_backend_jpg_working;
+    jbe->core.finish = jxlw_writer_backend_jpg_finish_null;
+    jbe->quality = args->quality;
+    return (jxlw_writer_backend_t*)jbe;
 }
 
 #pragma endregion // writer

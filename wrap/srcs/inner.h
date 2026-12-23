@@ -1,7 +1,6 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
-#include <memory>
 
 #include "jxlw.h"
 
@@ -15,25 +14,25 @@
 #define jxlw_debug(message, ...) jxlw_log(JXLW_LOG_LEVEL_DEBUG, message, ##__VA_ARGS__)
 
 #define jxlw_return_if_fail(expr) do {\
-    if (!(expr)) {\
+    if (!(expr)) [[unlikely]] {\
         jxlw_warning("%s: %s\n", __func__, #expr);\
         return;\
     }} while (0)
 
 #define jxlw_return_if_true(expr) do {\
-    if (expr) {\
+    if (expr) [[unlikely]] {\
         jxlw_warning("%s: %s\n", __func__, #expr);\
         return;\
     }} while (0)
 
 #define jxlw_return_val_if_fail(expr, val) do {\
-    if (!(expr)) {\
+    if (!(expr)) [[unlikely]] {\
         jxlw_warning("%s: %s\n", __func__, #expr);\
         return val;\
     }} while (0)
 
 #define jxlw_return_val_if_true(expr, val) do {\
-    if (expr) {\
+    if (expr) [[unlikely]] {\
         jxlw_warning("%s: %s\n", __func__, #expr);\
         return val;\
     }} while (0)
@@ -49,7 +48,30 @@
 #define jxlw_return_val_if_fail(expr, val)
 #define jxlw_return_val_if_true(expr, val)
 #endif
+// malloc + 检查：分配失败的时候记下状态码，然后直接从调用者返回 val
+#define jxlw_return_val_if_malloc_fail(size, val) ({\
+    void* ret = jxlw_malloc(size);\
+    if (!ret) [[unlikely]] {\
+        jxlw_set_last_error(JXLW_STATUS_ERR_OUT_OF_MEMORY);\
+        return val;}\
+    ret;})
+#define jxlw_return_val_if_realloc_fail(ptr, size, val) ({\
+    void* next = jxlw_realloc(ptr, size);\
+    if (!next) [[unlikely]] {\
+        jxlw_set_last_error(JXLW_STATUS_ERR_OUT_OF_MEMORY);\
+        return val;}\
+    next;})
+// 和上面一样，但是按类型分配，返回的就是 type*
+#define jxlw_return_val_if_malloc_type_fail(type) ({\
+    type* ret = (type*)jxlw_malloc(sizeof(type));\
+    if (!ret) [[unlikely]] {\
+        jxlw_set_last_error(JXLW_STATUS_ERR_OUT_OF_MEMORY);\
+        return NULL;}\
+    ret;})
+
 void jxlw_log(jxlw_log_level_e level, const char* message, ...);
+// 记下上一次操作的状态码（jxlimg.cc 里面的那个是私有的）
+void jxlw_set_last_error(jxlw_status_e status);
 
 #pragma endregion // misc_log
 #pragma region misc_frame
@@ -72,19 +94,19 @@ jxlw_frame_t* jxlw_frame_new(jxlw_color_format_e format, const jxlw_frame_args_t
 uint32_t jxlw_frame_calc_bytes(jxlw_frame_t* f);
 
 #pragma endregion // misc_frame
+
+// 把像素转换成 rgb，stride 是像素的个数（整帧就是 width * height）
+// 返回的缓冲要用 jxlw_free 释放，失败返回 NULL
+uint8_t* jxlw_misc_g_to_rgb(const uint8_t* src, uint32_t stride);
+uint8_t* jxlw_misc_ga_to_rgb(const uint8_t* src, uint32_t stride);
+uint8_t* jxlw_misc_rgba_to_rgb(const uint8_t* src, uint32_t stride);
+
 #define jxlw_calc_align_size(size) (((size) + 15) & ~15)
 
-template<typename T>
-auto jxlw_malloc_make(size_t size) {
-    void* ptr = jxlw_malloc(size);
-    if (!ptr) throw std::bad_cast();
-
-    return std::unique_ptr<T, decltype(&jxlw_free)> (static_cast<T*>(ptr), jxlw_free);
-}
 #pragma endregion // misc
 #pragma region backend
-#define DEF_BUFF_SIZE 16384
-
+#define JXLW_DEF_BUFF_SIZE 16384
+#define JXLW_DEF_BUFF_SIZE_MIN 16
 #pragma region backend_reader
 
 typedef struct _jxlw_reader_backend {
@@ -112,20 +134,22 @@ jxlw_reader_backend_t* jxlw_reader_jpeg_backend_new(const uint8_t* buff, uint32_
 
 #pragma region backend_writer
 
-typedef struct _jxlw_backend_writer {
-    // 写入一帧像素，args 只有 width / height 有效
-    jxlw_status_e (*write)(struct _jxlw_backend_writer* be, const jxlw_frame_args_t* args, const uint8_t* frame);
-    // 结束编码，取出结果（调用方负责释放），结果大小写入 args->size
-    uint8_t* (*finish)(struct _jxlw_backend_writer* be, jxlw_frame_args_t* args);
+typedef struct _jxlw_writer_backend jxlw_writer_backend_t;
+typedef jxlw_status_e (*pfn_jxlw_writer_backend_write)(jxlw_writer_backend_t* be, const jxlw_frame_args_t* args, const uint8_t* frame);
+typedef uint8_t* (*pfn_jxlw_writer_backend_finish)(jxlw_writer_backend_t* be, uint32_t* size);
+
+typedef struct _jxlw_writer_backend {
     pfn_jxlw_notify notify;
-} jxlw_backend_writer_t;
+    pfn_jxlw_writer_backend_write write;
+    pfn_jxlw_writer_backend_finish finish;
+} jxlw_writer_backend_t;
 
 // using pfn_backend_writer_write = decltype(&jxlw_backend_writer_t::write);
 // typedef jxlw_status_e (*pfn_backend_writer_write)(struct _jxlw_backend_writer* be, const uint8_t* frame, const jxlw_frame_args_t* args);
 
 // frames 是将要写入的帧数，用来决定是否编码成动画
-jxlw_backend_writer_t* jxlw_writer_jxl_backend_new(const jxlw_writer_args_t* args);
-jxlw_backend_writer_t* jxlw_writer_jpeg_backend_new(const jxlw_writer_args_t* args);
+jxlw_writer_backend_t* jxlw_writer_backend_jpg_new(const jxlw_writer_args_t* args);
+jxlw_writer_backend_t* jxlw_writer_backend_jxl_new(const jxlw_writer_args_t* args);
 
 #pragma endregion // backend_writer
 #pragma endregion // backend

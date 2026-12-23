@@ -25,7 +25,7 @@
 #include "imgw.h"
 #include "inner.h"
 #include "jxlw.h"
-#include "wpl.h"
+#include "webplite.h"
 
 #pragma region misc
 #pragma region misc_platform_specific
@@ -55,6 +55,21 @@ static atomic_uint_fast32_t g_alloc_state = E_IMGW_ALLOC_STATE_NONE;
 
 static void* imgw_default_malloc(size_t size);
 static void* imgw_default_realloc(void* ptr, size_t size);
+#if defined(JXLW_BUILD_WITH_HOARD)
+#include "slim/alloc.h"
+#define misc_malloc hoard_malloc
+#define misc_realloc hoard_realloc
+#define misc_free hoard_free
+#elif defined(JXLW_BUILD_WITH_RPMALLOC)
+#include "alloc/rpmalloc.h"
+#define misc_malloc rpmalloc
+#define misc_realloc rprealloc
+#define misc_free rpfree
+#else // no memory pool
+#define misc_malloc malloc
+#define misc_realloc realloc
+#define misc_free free
+#endif // memory pool
 #ifdef IMGW_DEBUG
 #include "sc_map.h"
 
@@ -69,7 +84,7 @@ static imgw_allocator_t g_allocator = {
     .free = imgw_tracker_free
 };
 
-static void imgw_tracker_report_leak() { 
+static void imgw_tracker_report_leak() {
     const uint32_t cnt = atomic_load_explicit(&g_tracker_table_cnt, memory_order_relaxed);
     if (cnt) {
         uint64_t addr;
@@ -92,7 +107,7 @@ static void* imgw_tracker_malloc(size_t size) {
     imgw_return_val_if_fail(size, NULL);
     imgw_rec_mutex_lock(&g_tracker_table_mtx);
     imgw_atomic_increase(&g_tracker_table_cnt);
-    void* ptr = malloc(size);
+    void* ptr = misc_malloc(size);
     sc_map_put_64(&g_tracker_table, (uint64_t)ptr, size);
     imgw_rec_mutex_unlock(&g_tracker_table_mtx);
     return ptr;
@@ -105,7 +120,7 @@ static void* imgw_tracker_realloc(void* ptr, size_t size) {
     sc_map_del_64(&g_tracker_table, (uint64_t)ptr);
     if (sc_map_found(&g_tracker_table))
         imgw_atomic_decrease(&g_tracker_table_cnt);
-    ptr = realloc(ptr, size);
+    ptr = misc_realloc(ptr, size);
     sc_map_put_64(&g_tracker_table, (uint64_t)ptr, size);
     imgw_rec_mutex_unlock(&g_tracker_table_mtx);
     return ptr;
@@ -117,13 +132,13 @@ static void imgw_tracker_free(void* ptr) {
     sc_map_del_64(&g_tracker_table, (uint64_t)ptr);
     if (sc_map_found(&g_tracker_table))
         imgw_atomic_decrease(&g_tracker_table_cnt);
-    free(ptr);
+    misc_free(ptr);
     imgw_rec_mutex_unlock(&g_tracker_table_mtx);
 }
 
 static bool imgw_allocator_set_status() {
     imgw_allocator_state_e exp = E_IMGW_ALLOC_STATE_NONE;
-    if (imgw_atomic_compare_exchange(&g_alloc_state, &exp, E_IMGW_ALLOC_STATE_PADDING)) {
+    if (IMGW_LIKELY(imgw_atomic_compare_exchange(&g_alloc_state, &exp, E_IMGW_ALLOC_STATE_PADDING))) {
         imgw_rec_mutex_init(&g_tracker_table_mtx);
         sc_map_init_64(&g_tracker_table, 0, 0);
         atexit(imgw_tracker_report_leak);
@@ -133,52 +148,36 @@ static bool imgw_allocator_set_status() {
         // 底层的库用同一个分配器，它们的缓冲区才能用 imgw_free 释放
         c_set_allocator((const c_allocator_t*)&g_allocator);
         jxlw_misc_set_allocator((const jxlw_allocator_t*)&g_allocator);
-        wpl_misc_set_allocator((const wpl_misc_allocator_t*)&g_allocator);
+        wpl_set_allocator((const wpl_allocator_t*)&g_allocator);
         return true;
     }
     return false;
 }
 
-#undef imgw_return_val_if_malloc_fail
-#undef imgw_return_val_if_realloc_fail
-
-#define imgw_return_val_if_malloc_fail(size, val) ({\
-    void* ret = imgw_malloc(size);\
-    if (!ret) {\
-        g_last_status = IMGW_STATUS_ERR_OUT_OF_MEMORY;\
-        return val;}\
-    ret;})
-
-#define imgw_return_val_if_realloc_fail(ptr, size, val) ({\
-    void* next = imgw_realloc(ptr, size);\
-    if (!next) {\
-        g_last_status = IMGW_STATUS_ERR_OUT_OF_MEMORY;\
-        return val;}\
-    next;})
 #else // IMGW_DEBUG
 static imgw_allocator_t g_allocator = {
     .malloc = imgw_default_malloc,
     .realloc = imgw_default_realloc,
-    .free = free
+    .free = misc_free
 };
 
 static bool imgw_allocator_set_status() {
     imgw_allocator_state_e exp = E_IMGW_ALLOC_STATE_NONE;
-    if (imgw_atomic_compare_exchange(&g_alloc_state, &exp, E_IMGW_ALLOC_STATE_PADDING)) {
-        g_allocator.malloc = malloc;
-        g_allocator.realloc = realloc;
+    if (IMGW_LIKELY(imgw_atomic_compare_exchange(&g_alloc_state, &exp, E_IMGW_ALLOC_STATE_PADDING))) {
+        g_allocator.malloc = misc_malloc;
+        g_allocator.realloc = misc_realloc;
 
         // 底层的库用同一个分配器，它们的缓冲区才能用 imgw_free 释放
         c_set_allocator((const c_allocator_t*)&g_allocator);
         jxlw_misc_set_allocator((const jxlw_allocator_t*)&g_allocator);
-        wpl_misc_set_allocator((const wpl_misc_allocator_t*)&g_allocator);
+        wpl_set_allocator((const wpl_allocator_t*)&g_allocator);
         return true;
     }
     return false;
 }
 #endif // IMGW_DEBUG
 static void* imgw_default_malloc(size_t size) {
-    if (imgw_allocator_set_status()) {
+    if (IMGW_LIKELY(imgw_allocator_set_status())) {
         atomic_store_explicit(&g_alloc_state, E_IMGW_ALLOC_STATE_DONE, memory_order_release);
         return g_allocator.malloc(size);
     }
@@ -186,7 +185,7 @@ static void* imgw_default_malloc(size_t size) {
 }
 
 static void* imgw_default_realloc(void* ptr, size_t size) {
-    if (imgw_allocator_set_status()) {
+    if (IMGW_LIKELY(imgw_allocator_set_status())) {
         atomic_store_explicit(&g_alloc_state, E_IMGW_ALLOC_STATE_DONE, memory_order_release);
         return g_allocator.realloc(ptr, size);
     }
@@ -194,32 +193,26 @@ static void* imgw_default_realloc(void* ptr, size_t size) {
 }
 
 IMGW_API bool imgw_misc_set_allocator(const imgw_allocator_t* alloc) {
-    // 不完整的分配器表不能用，NULL 表示恢复默认的
-    if (alloc && !(alloc->malloc && alloc->realloc && alloc->free))
-        return false;
+    imgw_return_val_if_fail(alloc && alloc->malloc && alloc->realloc && alloc->free, false);
     uint_fast32_t exp = E_IMGW_ALLOC_STATE_NONE;
-    if (imgw_atomic_compare_exchange(&g_alloc_state, &exp, E_IMGW_ALLOC_STATE_PADDING)) {
-        if (alloc) {
-            memcpy(&g_allocator, alloc, sizeof(imgw_allocator_t));
-        } else {
-            g_allocator.malloc = malloc;
-            g_allocator.realloc = realloc;
-            g_allocator.free = free;
-        }
+    if (IMGW_LIKELY(imgw_atomic_compare_exchange(&g_alloc_state, &exp, E_IMGW_ALLOC_STATE_PADDING))) {
+        memcpy(&g_allocator, alloc, sizeof(imgw_allocator_t));
         // 底层的库用同一个分配器，它们的缓冲区才能用 imgw_free 释放
         c_set_allocator((const c_allocator_t*)&g_allocator);
         jxlw_misc_set_allocator((const jxlw_allocator_t*)&g_allocator);
-        wpl_misc_set_allocator((const wpl_misc_allocator_t*)&g_allocator);
+        wpl_set_allocator((const wpl_allocator_t*)&g_allocator);
         return true;
     }
     return false;
 }
 
 IMGW_API void* imgw_malloc(size_t size) {
+    if (IMGW_UNLIKELY(!size)) return NULL;
     return g_allocator.malloc(size);
 }
 
 IMGW_API void* imgw_realloc(void* ptr, size_t size) {
+    if (IMGW_UNLIKELY(!size)) return NULL;
     return g_allocator.realloc(ptr, size);
 }
 
@@ -229,8 +222,30 @@ IMGW_API void imgw_free(void* ptr) {
 
 #pragma endregion // misc_alloc
 #pragma region misc_log
+#undef imgw_return_val_if_malloc_fail
+#undef imgw_return_val_if_realloc_fail
+#undef imgw_return_val_if_fail_status
 static _Thread_local imgw_status_e g_last_status = IMGW_STATUS_OK;
+#define imgw_return_val_if_malloc_fail(size, val) ({\
+    void* ret = imgw_malloc(size);\
+    if (__builtin_expect(!ret, 0)) {\
+        g_last_status = IMGW_STATUS_ERR_OUT_OF_MEMORY;\
+        return val;}\
+    ret;})
 
+#define imgw_return_val_if_realloc_fail(ptr, size, val) ({\
+    void* next = imgw_realloc(ptr, size);\
+    if (__builtin_expect(!next, 0)) {\
+        g_last_status = IMGW_STATUS_ERR_OUT_OF_MEMORY;\
+        return val;}\
+    next;})
+
+#define imgw_return_val_if_fail_status(expr, status, val) do {\
+    if (__builtin_expect(!(expr), 0)) {\
+        imgw_warning("%s: %s", __func__, #expr);\
+        g_last_status = status;\
+        return val;\
+    }} while (0)
 static void imgw_log_default_handler(imgw_log_level_e level, const char* buffer, void* usd) {
     (void)usd;
     if (IMGW_LOG_LEVEL_CRITICAL == level) {
@@ -262,12 +277,12 @@ void imgw_log(imgw_log_level_e level, const char* format, ...) {
     memset(buff, 0, sizeof(buff));
     vsnprintf(buff, sizeof(buff) - 1, format, args);
     va_end(args);
-    if (!g_logger) g_logger = imgw_log_default_handler;
+    if (IMGW_UNLIKELY(!g_logger)) g_logger = imgw_log_default_handler;
     g_logger(level, buff, g_logger_usd);
 }
 
-void imgw_set_last_error(imgw_status_e status) {
-    g_last_status = status;
+imgw_status_e imgw_set_last_error(imgw_status_e status) {
+    return g_last_status = status;
 }
 
 IMGW_API imgw_status_e imgw_get_last_error() {
@@ -401,13 +416,14 @@ static bool imgw_file_source_init(imgw_file_source_t* src, const char* path, img
     int wl = 0;
     if (src && path) {
         wl = MultiByteToWideChar(CP_UTF8, 0, path, -1, NULL, 0);
-        if (0 < wl) goto step2;
+        if (IMGW_LIKELY(0 < wl)) goto step2;
+        imgw_error("[imgw] failed to convert path to wide char: %s", path);
         g_last_status = IMGW_STATUS_ERR_UNDEFINED;
     }
     else
         g_last_status = IMGW_STATUS_ERR_BAD_ARGUMENT;
     return false;
-step2: 
+step2:
     wchar_t* wp = imgw_return_val_if_malloc_fail(wl * sizeof(wchar_t), false);
     MultiByteToWideChar(CP_UTF8, 0, path, -1, wp, wl);
 
@@ -417,7 +433,7 @@ step2:
     if (E_FILE_SOURCE_READ != mode) {
         access = GENERIC_WRITE;
         flag = CREATE_ALWAYS;
-        share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+        share = 0;// FILE_SHARE_READ | FILE_SHARE_WRITE;
     }
     HANDLE hwnd = CreateFileW(wp, access, share, NULL, flag, 0, NULL);
     imgw_free(wp);
@@ -687,7 +703,7 @@ static imgw_status_e imgw_write_file(const char* path, const uint8_t* data, uint
     return g_last_status;
 }
 
-static bool imgw_vfs_source_read_prepare(const imgw_vfs_source_t* src, void* usd) { 
+static bool imgw_vfs_source_read_prepare(const imgw_vfs_source_t* src, void* usd) {
     if (!(src && src->read)) {
         g_last_status = IMGW_STATUS_ERR_BAD_ARGUMENT;
         return false;
@@ -699,7 +715,7 @@ static bool imgw_vfs_source_read_prepare(const imgw_vfs_source_t* src, void* usd
     return true;
 }
 
-static bool imgw_vfs_source_general_prepare(const imgw_vfs_source_t* src, void* usd) { 
+static bool imgw_vfs_source_general_prepare(const imgw_vfs_source_t* src, void* usd) {
     if (!(src && src->read && src->write)) {
         g_last_status = IMGW_STATUS_ERR_BAD_ARGUMENT;
         return false;
@@ -782,41 +798,6 @@ IMGW_API imgw_codec_format_e imgw_probe(const uint8_t* buff, uint32_t size) {
     if (JXLW_CODEC_FORMAT_JXL == jxlw_probe(buff, size)) return IMGW_CODEC_FORMAT_JXL;
     return IMGW_CODEC_FORMAT_UNKNOW;
 }
-
-
-
-IMGW_API uint32_t imgw_format_channels(imgw_color_format_e format) {
-    switch (format) {
-    case IMGW_COLOR_FORMAT_GRAY: return 1;
-    case IMGW_COLOR_FORMAT_GRAYA: return 2;
-    case IMGW_COLOR_FORMAT_RGB: return 3;
-    case IMGW_COLOR_FORMAT_RGBA: return 4;
-    default: break;
-    }
-    return 0;
-}
-
-uint32_t imgw_frame_calc_bytes(uint32_t width, uint32_t height, imgw_color_format_e format) {
-    const uint32_t channels = imgw_format_channels(format);
-    if (!channels || !width || !height) return 0;
-    // 先算宽高，乘通道数的时候不能溢出
-    if (UINT32_MAX / height < width) return 0;
-    const uint64_t count = (uint64_t)width * (uint64_t)height;
-    if (UINT32_MAX / channels < count) return 0;
-    return (uint32_t)(count * channels);
-}
-
-imgw_color_format_e imgw_format_from_channels(uint32_t channels) {
-    switch (channels) {
-    case 1: return IMGW_COLOR_FORMAT_GRAY;
-    case 2: return IMGW_COLOR_FORMAT_GRAYA;
-    case 3: return IMGW_COLOR_FORMAT_RGB;
-    case 4: return IMGW_COLOR_FORMAT_RGBA;
-    default: break;
-    }
-    return IMGW_COLOR_FORMAT_CNT;
-}
-
 
 #define impl_clamp(name, type) type name(type val, type min, type max) { \
     if (val < min) return min;\
@@ -1181,8 +1162,7 @@ static void imgw_reader_free_core(imgw_reader_t* rd) {
 }
 
 static imgw_reader_t* imgw_reader_new_core(const imgw_vfs_source_t* src, void* usd) {
-    imgw_reader_t* rd = (imgw_reader_t*)imgw_return_val_if_malloc_fail(sizeof(imgw_reader_t), NULL);
-    if (!rd) return NULL;
+    imgw_reader_t* rd = imgw_return_val_if_malloc_fail(sizeof(imgw_reader_t), NULL);
     memset(rd, 0, sizeof(imgw_reader_t));
     rd->raw = imgw_reader_read_all(src, usd, &rd->size);
     if (rd->raw && rd->size) {
@@ -1243,16 +1223,12 @@ static imgw_reader_t* imgw_reader_new_with(const imgw_vfs_source_t* src, void* u
 IMGW_API void imgw_reader_free(imgw_reader_t* rd) {
     // 和 unref 的区别是不看引用计数，reader 一定会被销毁
     if (!rd) return;
-    if (rd->be) {
-        rd->be->notify(rd->be);
-        rd->be = NULL;
-    }
+    rd->be->notify(rd->be);
     imgw_reader_free_core(rd);
 }
 
 IMGW_API void imgw_reader_unref(imgw_reader_t* rd) {
-    if (!rd) return;
-    if (1 < imgw_atomic_decrease(&rd->ref)) return;
+    if (!rd || 1 < imgw_atomic_decrease(&rd->ref)) return;
     imgw_reader_free(rd);
 }
 
@@ -1260,61 +1236,6 @@ IMGW_API imgw_reader_t* imgw_reader_ref(imgw_reader_t* rd) {
     imgw_return_val_if_fail_status(rd, IMGW_STATUS_ERR_BAD_ARGUMENT, NULL);
     imgw_atomic_increase(&rd->ref);
     return rd;
-}
-
-IMGW_API uint8_t* imgw_reader_read_frame(imgw_reader_t* rd, uint32_t idx, imgw_frame_args_t* args) {
-    imgw_return_val_if_fail_status(rd && rd->be, IMGW_STATUS_ERR_BAD_ARGUMENT, NULL);
-    // 后端交出来的是一份拷贝，调用者要用 imgw_free 释放它
-    const uint8_t* pixels = rd->be->read_frame(rd->be, idx, args);
-    if (!pixels) {
-        if (IMGW_STATUS_OK == g_last_status) g_last_status = IMGW_STATUS_ERR_OPERATION_FAILED;
-        return NULL;
-    }
-    return (uint8_t*)pixels;
-}
-
-IMGW_API bool imgw_reader_query_info(imgw_reader_t* rd, imgw_reader_info_t* out) {
-    imgw_return_val_if_fail_status(rd && rd->be && out, IMGW_STATUS_ERR_BAD_ARGUMENT, false);
-    imgw_pixel_info_t info;
-    memset(&info, 0, sizeof(info));
-    if (!rd->be->query(rd->be, &info)) {
-        g_last_status = IMGW_STATUS_ERR_OPERATION_FAILED;
-        return false;
-    }
-    out->codec = rd->be->codec;
-    out->color = info.format;
-    out->width = info.width;
-    out->height = info.height;
-    out->frames = rd->be->frames ? rd->be->frames : 1u;
-    out->duration = rd->be->duration;
-    return true;
-}
-
-IMGW_API uint8_t* imgw_reader_unref_to_blob(imgw_reader_t* rd, uint32_t* size) {
-    imgw_return_val_if_fail_status(rd, IMGW_STATUS_ERR_BAD_ARGUMENT, NULL);
-    if (1 < imgw_atomic_decrease(&rd->ref)) {
-        // 还有别人在用这个 reader，给一份拷贝
-        imgw_frame_args_t args = {};
-        const uint8_t* pixels = rd->be ? rd->be->read_frame(rd->be, 0, &args) : NULL;
-        if (!pixels || !args.size) {
-            g_last_status = IMGW_STATUS_ERR_OPERATION_FAILED;
-            return NULL;
-        }
-        uint8_t* copy = (uint8_t*)imgw_return_val_if_malloc_fail(args.size, NULL);
-        if (!copy) return NULL;
-        memcpy(copy, pixels, args.size);
-        if (size) *size = args.size;
-        return copy;
-    }
-    uint8_t* blob = NULL;
-    if (rd->be) {
-        // steal 会把像素拿走，同时销毁后端
-        if (rd->be->steal) blob = rd->be->steal(rd->be, size);
-        rd->be = NULL;
-    }
-    imgw_reader_free_core(rd);
-    if (!blob && IMGW_STATUS_OK == g_last_status) g_last_status = IMGW_STATUS_ERR_OPERATION_FAILED;
-    return blob;
 }
 
 IMGW_API imgw_reader_t* imgw_reader_new_jxlw(const imgw_vfs_source_t* src, void* usd) {
@@ -1371,7 +1292,7 @@ IMGW_API imgw_reader_t* imgw_reader_new_from_file(const char* path) {
     return NULL;
 }
 
-IMGW_API imgw_reader_t* imgw_reader_new_from_memory(const uint8_t* buff, uint32_t size) {
+IMGW_API imgw_reader_t* imgw_reader_new_from_blob(const uint8_t* buff, uint32_t size) {
     imgw_return_val_if_fail_status(buff && size, IMGW_STATUS_ERR_BAD_ARGUMENT, NULL);
     imgw_mem_source_t src = {};
     if (imgw_mem_source_init(&src, buff, size)) {
@@ -1382,21 +1303,39 @@ IMGW_API imgw_reader_t* imgw_reader_new_from_memory(const uint8_t* buff, uint32_
     return NULL;
 }
 
-// 旧的名字，保留是为了兼容之前的代码
-IMGW_API imgw_reader_t* imgw_reader_new_from_path(const char* path) {
-    return imgw_reader_new_from_file(path);
+IMGW_API uint8_t* imgw_reader_read_frame(imgw_reader_t* rd, uint32_t idx, imgw_frame_args_t* args) {
+    imgw_return_val_if_fail_status(rd && rd->be, IMGW_STATUS_ERR_BAD_ARGUMENT, NULL);
+    // 后端交出来的是一份拷贝，调用者要用 imgw_free 释放它
+    uint8_t* pixs = rd->be->read(rd->be, idx, args);
+    if (!pixs) {
+        if (!g_last_status) g_last_status = IMGW_STATUS_ERR_OPERATION_FAILED;
+        return NULL;
+    }
+    return pixs;
 }
 
-IMGW_API imgw_reader_t* imgw_reader_new_from_blob(const uint8_t* buff, uint32_t size) {
-    return imgw_reader_new_from_memory(buff, size);
+IMGW_API bool imgw_reader_query_info(imgw_reader_t* rd, imgw_reader_info_t* out) {
+    imgw_return_val_if_fail_status(rd && rd->be && out, IMGW_STATUS_ERR_BAD_ARGUMENT, false);
+    imgw_pixel_info_t info;
+    memset(&info, 0, sizeof(info));
+    if (IMGW_UNLIKELY(!rd->be->query(rd->be, &info))) {
+        g_last_status = IMGW_STATUS_ERR_OPERATION_FAILED;
+        return false;
+    }
+    out->codec = rd->be->codec;
+    out->color = info.format;
+    out->width = info.width;
+    out->height = info.height;
+    out->frames = rd->be->frames ? rd->be->frames : 1u;
+    out->duration = rd->be->duration;
+    return true;
 }
-
 #pragma endregion // reader
 #pragma region // writer
 
 typedef struct _imgw_writer {
     imgw_writer_backend_t* be;
-    imgw_writer_args_t args;
+    // imgw_writer_args_t args;
     uint8_t* dst;
     uint32_t size;
     atomic_uint_fast32_t ref;
@@ -1404,17 +1343,14 @@ typedef struct _imgw_writer {
 
 IMGW_API void imgw_writer_free(imgw_writer_t* wr) {
     // 和 unref 的区别是不看引用计数，writer 一定会被销毁
-    if (!wr) return;
-    if (wr->be) {
-        wr->be->notify(wr->be);
-        wr->be = NULL;
-    }
+    if (IMGW_UNLIKELY(!(wr && wr->be))) return;
+    wr->be->notify(wr->be);
     imgw_free(wr->dst);
     imgw_free(wr);
 }
 
 IMGW_API imgw_writer_t* imgw_writer_new(const imgw_writer_args_t* args) {
-    imgw_return_val_if_fail_status(args && IMGW_CODEC_FORMAT_UNKNOW != args->codec && IMGW_CODEC_FORMAT_CNT != args->codec, IMGW_STATUS_ERR_BAD_ARGUMENT, NULL);
+    imgw_return_val_if_fail_status(args, IMGW_STATUS_ERR_BAD_ARGUMENT, NULL);
     imgw_writer_backend_t* be = NULL;
     switch (args->codec) {
     case IMGW_CODEC_FORMAT_JPEG:
@@ -1427,18 +1363,14 @@ IMGW_API imgw_writer_t* imgw_writer_new(const imgw_writer_args_t* args) {
     default: break;
     }
     if (!be) {
+        imgw_warning("[imgw] unsupported codec: %d", args->codec);
         g_last_status = IMGW_STATUS_ERR_UNSUPPORTED;
         return NULL;
     }
-    imgw_writer_t* wr = (imgw_writer_t*)imgw_return_val_if_malloc_fail(sizeof(imgw_writer_t), NULL);
-    if (!wr) {
-        be->notify(be);
-        return NULL;
-    }
+    imgw_writer_t* wr = imgw_return_val_if_malloc_fail(sizeof(imgw_writer_t), NULL);
     memset(wr, 0, sizeof(imgw_writer_t));
     atomic_init(&wr->ref, 1);
     wr->be = be;
-    wr->args = *args;
     return wr;
 }
 
@@ -1449,31 +1381,21 @@ IMGW_API imgw_writer_t* imgw_writer_ref(imgw_writer_t* wr) {
 }
 
 IMGW_API imgw_status_e imgw_writer_add_frame(imgw_writer_t* wr, imgw_frame_args_t* args, const uint8_t* buff) {
-    imgw_return_val_if_fail_status(wr && wr->be && args && buff, IMGW_STATUS_ERR_BAD_ARGUMENT, IMGW_STATUS_ERR_BAD_ARGUMENT);
+    imgw_return_val_if_fail(wr && wr->be && args && buff, g_last_status = IMGW_STATUS_ERR_BAD_ARGUMENT);
+    const uint64_t need = (uint64_t)args->width * args->height * args->ch;
     // 像素的通道数由 writer args 的 format 决定，ch 是可选的，填了就要对得上
-    const uint32_t channels = 1u + (uint32_t)wr->args.format;
-    if (!args->width || !args->height || !channels || 4 < channels) {
-        g_last_status = IMGW_STATUS_ERR_BAD_ARGUMENT;
-        return g_last_status;
+    if (UINT32_MAX < need || args->size != need) {
+        imgw_warning("[imgw] size out of range or invalid: need: %lu != size: %lu", need, args->size);
+        return g_last_status = IMGW_STATUS_ERR_BAD_ARGUMENT;
     }
-    if (args->ch && args->ch != channels) {
-        g_last_status = IMGW_STATUS_ERR_BAD_ARGUMENT;
-        return g_last_status;
-    }
-    const uint64_t need = (uint64_t)args->width * (uint64_t)args->height * (uint64_t)channels;
-    if (UINT32_MAX < need || args->size < need) {
-        g_last_status = IMGW_STATUS_ERR_BAD_ARGUMENT;
-        return g_last_status;
-    }
-    g_last_status = wr->be->write(wr->be, args, buff);
-    return g_last_status;
+    return g_last_status = wr->be->write(wr->be, args, buff);
 }
 
 /**
  * Encode the collected frames, write them to `src` and release the writer.
  */
 IMGW_API imgw_status_e imgw_writer_unref(imgw_writer_t* wr, imgw_vfs_source_t* src, void* usd) {
-    imgw_return_val_if_fail_status(wr, IMGW_STATUS_ERR_BAD_ARGUMENT, IMGW_STATUS_ERR_BAD_ARGUMENT);
+    if (IMGW_UNLIKELY(!(wr && wr->be))) return g_last_status = IMGW_STATUS_ERR_BAD_ARGUMENT;
     if (src && src->write) {
         if (!wr->dst) {
             // 只有第一次调用才真的编码，后面的调用复用结果
@@ -1500,14 +1422,16 @@ IMGW_API imgw_status_e imgw_writer_unref(imgw_writer_t* wr, imgw_vfs_source_t* s
         g_last_status = IMGW_STATUS_OK;
     }
 done:
-    if (1 >= imgw_atomic_decrease(&wr->ref)) {
+    if (1 >= imgw_atomic_decrease(&wr->ref))
         imgw_writer_free(wr);
-    }
     return g_last_status;
 }
 
 IMGW_API imgw_status_e imgw_writer_unref_to_file(imgw_writer_t* wr, const char* path) {
-    imgw_return_val_if_fail_status(wr && path, IMGW_STATUS_ERR_BAD_ARGUMENT, IMGW_STATUS_ERR_BAD_ARGUMENT);
+    if (IMGW_UNLIKELY(!(wr && path))) return g_last_status = IMGW_STATUS_ERR_BAD_ARGUMENT;
+    // {
+    //
+    // }, IMGW_STATUS_ERR_BAD_ARGUMENT, IMGW_STATUS_ERR_BAD_ARGUMENT);
     imgw_file_source_t src = {};
     if (imgw_file_source_init(&src, path, E_FILE_SOURCE_WRITE)) {
         const imgw_status_e st = imgw_writer_unref(wr, &src.core, &src);
@@ -1519,10 +1443,12 @@ IMGW_API imgw_status_e imgw_writer_unref_to_file(imgw_writer_t* wr, const char* 
 }
 
 IMGW_API uint8_t* imgw_writer_unref_to_bytes(imgw_writer_t* wr, uint32_t* size) {
-    if (size) *size = 0;
-    imgw_return_val_if_fail_status(wr, IMGW_STATUS_ERR_BAD_ARGUMENT, NULL);
+    if (IMGW_UNLIKELY(!(wr && wr->be))) {
+        g_last_status = IMGW_STATUS_ERR_BAD_ARGUMENT;
+        return NULL;
+    }
     imgw_mem_source_t src = {};
-    if (!imgw_mem_source_init(&src, NULL, 0)) {
+    if (IMGW_UNLIKELY(!imgw_mem_source_init(&src, NULL, 0))) {
         g_last_status = IMGW_STATUS_ERR_OUT_OF_MEMORY;
         return NULL;
     }
@@ -1531,10 +1457,6 @@ IMGW_API uint8_t* imgw_writer_unref_to_bytes(imgw_writer_t* wr, uint32_t* size) 
     uint8_t* buff = src.buff;
     // size 是对齐之后的容量，pos 才是写进去的长度
     const uint32_t len = src.pos;
-    src.buff = NULL;
-    src.size = 0;
-    imgw_mem_source_destroy(&src);
-
     if (IMGW_STATUS_OK != st || !buff || !len) {
         imgw_free(buff);
         if (IMGW_STATUS_OK == st) g_last_status = IMGW_STATUS_ERR_ENCODE_FAILED;

@@ -9,7 +9,6 @@
 #include <cstdint>
 #include <cstring>
 
-
 #include <jxl/color_encoding.h>
 #include <jxl/decode.h>
 #include <jxl/decode_cxx.h>
@@ -31,12 +30,12 @@ typedef struct _jxlw_frame_jxl {
 } jxlw_frame_jxl_t;
 
 static void jxlw_frame_jxl_unref_wrap(void* it, void* usd) {
+    if (!it) return;
     jxlw_frame_unref((jxlw_frame_t*)it);
 }
 
 static jxlw_frame_jxl_t* jxlw_frame_jxl_new(uint32_t w, uint32_t h, uint32_t size, jxlw_color_format_e format, uint32_t idx, uint32_t dur) {
-    jxlw_frame_jxl_t* f = static_cast<jxlw_frame_jxl_t*>(jxlw_malloc(sizeof(jxlw_frame_jxl_t)));
-    if (!f) [[unlikely]] return NULL;
+    jxlw_frame_jxl_t* f = jxlw_return_val_if_malloc_type_fail(jxlw_frame_jxl_t);
     f->core.pixel = static_cast<uint8_t*>(jxlw_malloc(size));
     if (!f->core.pixel) [[unlikely]] {
         jxlw_free(f);
@@ -174,16 +173,20 @@ step2:
 // 帧已经解码好了，这里只是取出来
 static jxlw_frame_t* jxlw_reader_jxl_read(jxlw_reader_backend_t* be, uint32_t idx, jxlw_status_e* err) {
     jxlw_reader_jxl_backend_t* jbe = (jxlw_reader_jxl_backend_t*) be;
-    if (!be) [[unlikely]] {
+    jxlw_return_val_if_fail(jbe && jbe->fs, ({
         if (err) *err = JXLW_STATUS_ERR_BAD_ARGUMENT;
-        return NULL;
-    }
+        nullptr;
+    }));
+    // if (!be) [[unlikely]] {
+    //     if (err) *err = JXLW_STATUS_ERR_BAD_ARGUMENT;
+    //     return NULL;
+    // }
     if (idx < jbe->fs->len) {
         jxlw_frame_t* f = (jxlw_frame_t*)c_ptr_array_index(jbe->fs, idx);
         return jxlw_frame_ref(f);
     }
     if (err) *err = JXLW_STATUS_ERR_OUT_OF_RANGE;
-    return NULL;
+    return nullptr;
 }
 
 static void jxlw_reader_jxl_backend_free(void* be) {
@@ -194,64 +197,66 @@ static void jxlw_reader_jxl_backend_free(void* be) {
 }
 
 jxlw_reader_backend_t* jxlw_reader_jxl_backend_new(const uint8_t* buff, uint32_t size) {
-    if (!buff || 2 > size) [[unlikely]] return NULL;
+    jxlw_return_val_if_fail(buff && JXLW_DEF_BUFF_SIZE_MIN < size, nullptr);
     JxlSignature sig = JxlSignatureCheck(buff, size);
-    if (JXL_SIG_CODESTREAM != sig && JXL_SIG_CONTAINER != sig) [[unlikely]] return NULL;
+    if (JXL_SIG_CODESTREAM != sig && JXL_SIG_CONTAINER != sig) [[unlikely]] return nullptr;
 
-    jxlw_reader_jxl_backend_t* jbe = (jxlw_reader_jxl_backend_t*)jxlw_malloc(sizeof(jxlw_reader_jxl_backend_t));
-    jbe->fs = c_ptr_array_new_full(1, jxlw_frame_jxl_unref_wrap, NULL);
+    jxlw_reader_jxl_backend_t* jbe = jxlw_return_val_if_malloc_type_fail(jxlw_reader_jxl_backend_t);
+    jbe->fs = c_ptr_array_new_full(1, jxlw_frame_jxl_unref_wrap, nullptr);
+    if (!jbe->fs) [[unlikely]] {
+        jxlw_free(jbe);
+        jxlw_set_last_error(JXLW_STATUS_ERR_OUT_OF_MEMORY);
+        return nullptr;
+    }
 
     // 饿汉模式：整个码流在这里就解码完了
     if (!jxlw_reader_jxl_decode(jbe, buff, size)) [[unlikely]] {
         jbe->core.read = jxlw_reader_jxl_read;
         jbe->core.notify = jxlw_reader_jxl_backend_free;
-        return (jxlw_reader_backend_t*)jbe;    
+        return (jxlw_reader_backend_t*)jbe;
     }
-
+    jxlw_warning("jxlw: jxl decode failed");
     jxlw_reader_jxl_backend_free(jbe);
-    return NULL;
+    return nullptr;
 }
 
 #pragma endregion // reader
 #pragma region writer
 
-typedef struct _jxlw_writer_jxl_backend {
-    jxlw_backend_writer_t core;
-    jxlw_writer_args_t args;
+typedef struct _jxlw_writer_backend_jxl {
+    jxlw_writer_backend_t core;
     JxlEncoder* enc;
     JxlEncoderFrameSettings* st;
     void* runner;
-    uint32_t width, height;
+    uint32_t duration, quality;
+} jxlw_writer_backend_jxl_t;
 
-} jxlw_writer_jxl_backend_t;
-
-static void jxlw_writer_jxl_backend_free(void* be) {
-    jxlw_writer_jxl_backend_t* jbe = (jxlw_writer_jxl_backend_t*)be;
-    if (!jbe) return;
-    if (jbe->enc) JxlEncoderDestroy(jbe->enc);
-    if (jbe->runner) JxlResizableParallelRunnerDestroy(jbe->runner);
+static void jxlw_writer_backend_jxl_free(void* be) {
+    if (!be) return;
+    jxlw_writer_backend_jxl_t* jbe = static_cast<jxlw_writer_backend_jxl_t*>(be);
+    JxlEncoderDestroy(jbe->enc);
+    JxlResizableParallelRunnerDestroy(jbe->runner);
     jxlw_free(be);
 }
 
-static jxlw_status_e jxlw_writer_jxl_default_write(jxlw_backend_writer_t* be, const jxlw_frame_args_t* args, const uint8_t* frame) {
+static jxlw_status_e jxlw_writer_backend_jxl_write_null(jxlw_writer_backend_t* be, const jxlw_frame_args_t* args, const uint8_t* frame) {
     jxlw_error("jxlw: null jxl write operate");
     return JXLW_STATUS_ERR_OPERATION_FAILED;
 }
 
-static uint8_t* jxlw_writer_jxl_default_finish(jxlw_backend_writer_t* be, jxlw_frame_args_t* args) {
+static uint8_t* jxlw_writer_backend_jxl_finish_null(jxlw_writer_backend_t* be, uint32_t* size) {
     jxlw_error("jxlw: null jxl finish operate");
     return NULL;
 }
 
-static uint8_t* jxlw_writer_jxl_finish(jxlw_backend_writer_t* be, jxlw_frame_args_t* args) {
-    jxlw_writer_jxl_backend_t* jbe = (jxlw_writer_jxl_backend_t*)be;
+static uint8_t* jxlw_writer_backend_jxl_finish(jxlw_writer_backend_t* be, uint32_t* size) {
+    jxlw_writer_backend_jxl_t* jbe = (jxlw_writer_backend_jxl_t*)be;
     if (!jbe->enc) [[unlikely]] return NULL;
     JxlEncoderCloseInput(jbe->enc);
 
     size_t total = 0;    // 已经写出来的字节数
-    size_t avail = DEF_BUFF_SIZE;
-    uint8_t* buff = static_cast<uint8_t*>(jxlw_malloc(DEF_BUFF_SIZE));
-    if (!buff) [[unlikely]] return NULL;
+    size_t avail = JXLW_DEF_BUFF_SIZE;
+    uint8_t* buff = (uint8_t*)jxlw_return_val_if_malloc_fail(JXLW_DEF_BUFF_SIZE, NULL);
     while (true) {
         uint8_t* out = buff + total;
         JxlEncoderStatus st = JxlEncoderProcessOutput(jbe->enc, &out, &avail);
@@ -259,7 +264,7 @@ static uint8_t* jxlw_writer_jxl_finish(jxlw_backend_writer_t* be, jxlw_frame_arg
         total = (size_t)(out - buff);
         if (JXL_ENC_NEED_MORE_OUTPUT == st) {
             size_t size = (total + avail) * 2;
-            if (size < DEF_BUFF_SIZE) size = DEF_BUFF_SIZE;
+            if (size < JXLW_DEF_BUFF_SIZE) size = JXLW_DEF_BUFF_SIZE;
             uint8_t* next = static_cast<uint8_t*>(jxlw_realloc(buff, size));
             if (next) {
                 buff = next;
@@ -270,11 +275,11 @@ static uint8_t* jxlw_writer_jxl_finish(jxlw_backend_writer_t* be, jxlw_frame_arg
             break;
         }
         if (JXL_ENC_SUCCESS == st) {
-            args->width = jbe->width;
-            args->height = jbe->height;
-            args->size = (uint32_t)total;
-            jbe->core.write = jxlw_writer_jxl_default_write;
-            jbe->core.finish = jxlw_writer_jxl_default_finish;
+            // args->width = jbe->width;
+            // args->height = jbe->height;
+            *size = (uint32_t)total;
+            jbe->core.write = jxlw_writer_backend_jxl_write_null;
+            jbe->core.finish = jxlw_writer_backend_jxl_finish_null;
             return buff;
         }
         jxlw_error("jxlw: failed to write frame");
@@ -284,12 +289,12 @@ static uint8_t* jxlw_writer_jxl_finish(jxlw_backend_writer_t* be, jxlw_frame_arg
     return NULL;
 }
 
-static jxlw_status_e jxlw_writer_jxl_write_working(jxlw_backend_writer_t* be, const jxlw_frame_args_t* args, const uint8_t* frame) {
-    jxlw_writer_jxl_backend_t* jbe = (jxlw_writer_jxl_backend_t*)be;
-    if (args->width != jbe->width || args->height != jbe->height) [[unlikely]]
-        return JXLW_STATUS_ERR_BAD_ARGUMENT;
-    
-    JxlPixelFormat format = { 1 + jbe->args.format, JXL_TYPE_UINT8 };
+static jxlw_status_e jxlw_writer_backend_jxl_working(jxlw_writer_backend_t* be, const jxlw_frame_args_t* args, const uint8_t* frame) {
+    jxlw_writer_backend_jxl_t* jbe = (jxlw_writer_backend_jxl_t*)be;
+    // if (args->width != jbe->width || args->height != jbe->height) [[unlikely]]
+    //     return JXLW_STATUS_ERR_BAD_ARGUMENT;
+
+    JxlPixelFormat format = { args->ch, JXL_TYPE_UINT8 };
     uint64_t size = std::min(args->size, args->width * args->height * format.num_channels);
     if (UINT32_MAX < size) [[unlikely]] return JXLW_STATUS_ERR_OUT_OF_RANGE;
     if (JXL_ENC_SUCCESS != JxlEncoderAddImageFrame(jbe->st, &format, frame, size)) [[unlikely]] {
@@ -299,18 +304,19 @@ static jxlw_status_e jxlw_writer_jxl_write_working(jxlw_backend_writer_t* be, co
     return JXLW_STATUS_OK;
 }
 
-static jxlw_status_e jxlw_writer_jxl_write_prepare(jxlw_backend_writer_t* be, const jxlw_frame_args_t* args, const uint8_t* frame) {
-    jxlw_writer_jxl_backend_t* jbe = (jxlw_writer_jxl_backend_t*)be;
+static jxlw_status_e jxlw_writer_backend_jxl_prepare(jxlw_writer_backend_t* be, const jxlw_frame_args_t* args, const uint8_t* frame) {
+    jxlw_writer_backend_jxl_t* jbe = (jxlw_writer_backend_jxl_t*)be;
     JxlBasicInfo info = {
         .xsize = args->width,
         .ysize = args->height,
         .bits_per_sample = 8,
-        .uses_original_profile = !jbe->args.quality,
-        .orientation = JXL_ORIENT_IDENTITY,
+        .uses_original_profile = !jbe->quality,
+        .orientation = JXL_ORIENT_IDENTITY
     };
     int gray = JXL_FALSE;
-    if (JXLW_COLOR_FORMAT_GRAYA == jbe->args.format || JXLW_COLOR_FORMAT_RGBA == jbe->args.format) {
-        if (JXLW_COLOR_FORMAT_GRAYA == jbe->args.format) {
+
+    if (2 == args->ch || 4 == args->ch) {
+        if (2 == args->ch) {
             info.num_color_channels = 1;
             gray = JXL_TRUE;
         }
@@ -319,17 +325,18 @@ static jxlw_status_e jxlw_writer_jxl_write_prepare(jxlw_backend_writer_t* be, co
         info.num_extra_channels = 1;
         info.alpha_bits = 8;
     }
-    else if (JXLW_COLOR_FORMAT_GRAY == jbe->args.format) {
+    else if (1 == args->ch) {
         info.num_color_channels = 1;
         gray = JXL_TRUE;
     }
     else
         info.num_color_channels = 3;
-    if (jbe->args.duration) {
+    if (jbe->duration) {
         info.have_animation = JXL_TRUE;
         info.animation.tps_numerator = 1000;
         info.animation.tps_denominator = 1;
     }
+    // bool gray = 2 == args->ch || 4 == args->ch;
     if (JXL_ENC_SUCCESS != JxlEncoderSetBasicInfo(jbe->enc, &info)) [[unlikely]] {
         jxlw_error("jxlw: failed to set jxl basic info");
         return JXLW_STATUS_ERR_ENCODE_FAILED;
@@ -348,7 +355,7 @@ static jxlw_status_e jxlw_writer_jxl_write_prepare(jxlw_backend_writer_t* be, co
         return JXLW_STATUS_ERR_ENCODE_FAILED;
     }
 
-    if (!jbe->args.quality) {
+    if (!jbe->quality) {
         if (JXL_ENC_SUCCESS != JxlEncoderSetFrameLossless(jbe->st, JXL_TRUE)) [[unlikely]] {
             jxlw_error("jxlw: failed to set the lossless mode");
             return JXLW_STATUS_ERR_ENCODE_FAILED;
@@ -358,8 +365,8 @@ static jxlw_status_e jxlw_writer_jxl_write_prepare(jxlw_backend_writer_t* be, co
         JxlEncoderFrameSettingsSetOption(jbe->st, JXL_ENC_FRAME_SETTING_EFFORT, 9);
     }
     else {
-        float distance = 0.5f + (jbe->args.quality - JXLW_WRITER_QUALITY_LOWEST) * 4.5f / (float)JXLW_WRITER_QUALITY_HEIGEST;
-        uint32_t effort = 3 + (jbe->args.quality - JXLW_WRITER_QUALITY_LOWEST) * 6 / JXLW_WRITER_QUALITY_HEIGEST;
+        float distance = 0.5f + (jbe->quality - JXLW_WRITER_QUALITY_LOWEST) * 4.5f / (float)JXLW_WRITER_QUALITY_HEIGEST;
+        uint32_t effort = 3 + (jbe->quality - JXLW_WRITER_QUALITY_LOWEST) * 6 / JXLW_WRITER_QUALITY_HEIGEST;
         distance = std::clamp(distance, 0.5f, 5.0f);
         effort = std::clamp(effort, 3u, 9u);
         JxlEncoderSetFrameDistance(jbe->st, distance);
@@ -369,50 +376,50 @@ static jxlw_status_e jxlw_writer_jxl_write_prepare(jxlw_backend_writer_t* be, co
         JxlEncoderFrameSettingsSetOption(jbe->st, JXL_ENC_FRAME_SETTING_EFFORT, effort);
     }
 
-    if (jbe->args.duration) {
+    if (jbe->duration) {
         JxlFrameHeader header = {};
         // InitFrameHeader 会把所有的字段都重置，所以要先初始化再设时长
         JxlEncoderInitFrameHeader(&header);
-        header.duration = jbe->args.duration;
+        header.duration = jbe->duration;
         if (JXL_ENC_SUCCESS != JxlEncoderSetFrameHeader(jbe->st, &header)) [[unlikely]] {
             jxlw_error("jxlw: failed to set the jxl frame header");
             return JXLW_STATUS_ERR_ENCODE_FAILED;
         }
     }
 
-    jbe->width = args->width;
-    jbe->height = args->height;
-    jbe->core.write = jxlw_writer_jxl_write_working;
-    jbe->core.finish = jxlw_writer_jxl_finish;
-    return jxlw_writer_jxl_write_working(be, args, frame);
+    // jbe->width = args->width;
+    // jbe->height = args->height;
+    jbe->core.write = jxlw_writer_backend_jxl_working;
+    jbe->core.finish = jxlw_writer_backend_jxl_finish;
+    return jxlw_writer_backend_jxl_working(be, args, frame);
 }
 
 
-jxlw_backend_writer_t* jxlw_writer_jxl_backend_new(const jxlw_writer_args_t* args) {
-    if (!args) [[unlikely]] return NULL;
-
+jxlw_writer_backend_t* jxlw_writer_backend_jxl_new(const jxlw_writer_args_t* args) {
+    if (!args || JXLW_CODEC_FORMAT_JXL != args->codec) [[unlikely]] return NULL;
     JxlMemoryManager mm = {
         .alloc = jxlw_jxl_alloc,
         .free = jxlw_jxl_free
     };
-    jxlw_writer_jxl_backend_t* jbe = (jxlw_writer_jxl_backend_t*)jxlw_malloc(sizeof(jxlw_writer_jxl_backend_t));
-    if (!jbe) [[unlikely]] return NULL;
-    std::memset(jbe, 0, sizeof(jxlw_writer_jxl_backend_t));
-    std::memcpy(&jbe->args, args, sizeof(jxlw_writer_args_t));
+    jxlw_writer_backend_jxl_t* jbe = jxlw_return_val_if_malloc_type_fail(jxlw_writer_backend_jxl_t);
+    std::memset(jbe, 0, sizeof(jxlw_writer_backend_jxl_t));
+    // std::memcpy(&jbe->args, args, sizeof(jxlw_writer_args_t));
     jbe->enc = JxlEncoderCreate(&mm);
     jbe->runner = JxlResizableParallelRunnerCreate(&mm);
     if (jbe->enc && jbe->runner) {
         if (JXL_ENC_SUCCESS != JxlEncoderSetParallelRunner(jbe->enc, JxlResizableParallelRunner, jbe->runner)) [[unlikely]] {
             jxlw_error("jxlw: failed to set the parallel runner");
-            jxlw_writer_jxl_backend_free(jbe);
+            jxlw_writer_backend_jxl_free(jbe);
             return NULL;
         }
-        jbe->core.write = jxlw_writer_jxl_write_prepare;
-        jbe->core.finish = jxlw_writer_jxl_default_finish;
-        jbe->core.notify = jxlw_writer_jxl_backend_free;
-        return (jxlw_backend_writer_t*)jbe;
+        jbe->core.notify = jxlw_writer_backend_jxl_free;
+        jbe->core.write = jxlw_writer_backend_jxl_prepare;
+        jbe->core.finish = jxlw_writer_backend_jxl_finish_null;
+        jbe->duration = std::max(1u, args->duration);
+        jbe->quality = args->quality;
+        return (jxlw_writer_backend_t*)jbe;
     }
-    jxlw_writer_jxl_backend_free(jbe);
+    jxlw_free(jbe);
     return NULL;
 }
 
