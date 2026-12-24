@@ -8,7 +8,9 @@
 #include "webplite.h"
 
 #include <assert.h>
+#ifdef _WIN32
 #include <minwindef.h>
+#endif
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23009,11 +23011,13 @@ wpl_status_e wpl_write_file(const char *path, const uint8_t *data, uint32_t size
 }
 
 #else // _WIN32
+#include <errno.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <pthread.h>
 typedef pthread_mutex_t wpl_rec_mutex_t;
-void imgw_rec_mutex_init(wpl_rec_mutex_t* mtx) {
+void wpl_rec_mutex_init(wpl_rec_mutex_t* mtx) {
     pthread_mutexattr_t attr;
     pthread_mutexattr_init(&attr);
     pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
@@ -23024,6 +23028,61 @@ void imgw_rec_mutex_init(wpl_rec_mutex_t* mtx) {
 }
 #define wpl_rec_mutex_lock(mtx) ((void)pthread_mutex_lock(mtx))
 #define wpl_rec_mutex_unlock(mtx) ((void)pthread_mutex_unlock(mtx))
+
+wpl_status_e wpl_read_file(const char* path, uint8_t** out, uint32_t* size) {
+    wpl_return_val_if_fail(path && out && size, WPL_STATUS_ERR_BAD_ARGUMENT);
+    int fd = open(path, O_RDONLY);
+    if (WPL_UNLIKELY(0 > fd)) return WPL_STATUS_ERR_IO;
+    wpl_status_e rev = WPL_STATUS_ERR_IO;
+    struct stat st = {};
+    if (WPL_LIKELY(0 == fstat(fd, &st) && S_ISREG(st.st_mode) && 0 < st.st_size && UINT32_MAX > (uint64_t)st.st_size)) {
+        const size_t need = (size_t)st.st_size;
+        uint8_t* buff = (uint8_t*)wpl_malloc(need);
+        if (WPL_LIKELY(buff)) {
+            size_t total = 0;
+            while (total < need) {
+                const ssize_t got = read(fd, buff + total, need - total);
+                if (0 < got) {
+                    total += (size_t)got;
+                    continue;
+                }
+                if (0 > got && EINTR == errno) continue;
+                break;
+            }
+            if (WPL_LIKELY(total)) {
+                *out = buff;
+                *size = (uint32_t)total;
+                rev = WPL_STATUS_OK;
+            }
+            else
+                wpl_free(buff);
+        }
+        else
+            rev = WPL_STATUS_ERR_OUT_OF_MEMORY;
+    }
+    close(fd);
+    return rev;
+}
+
+wpl_status_e wpl_write_file(const char *path, const uint8_t *data, uint32_t size) {
+    wpl_return_val_if_fail(path && data && size, WPL_STATUS_ERR_BAD_ARGUMENT);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (WPL_UNLIKELY(0 > fd)) return WPL_STATUS_ERR_IO;
+    wpl_status_e rev = WPL_STATUS_ERR_IO;
+    size_t total = 0;
+    while (total < size) {
+        const ssize_t wrote = write(fd, data + total, size - total);
+        if (0 < wrote) {
+            total += (size_t)wrote;
+            continue;
+        }
+        if (0 > wrote && EINTR == errno) continue;
+        break;
+    }
+    if (WPL_LIKELY(total == size)) rev = WPL_STATUS_OK;
+    close(fd);
+    return rev;
+}
 #endif  // _win32
 #pragma endregion misc_platform_specific
 #pragma region misc_alloc

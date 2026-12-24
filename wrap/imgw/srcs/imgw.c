@@ -510,7 +510,7 @@ static int32_t imgw_file_source_query(void* usd) {
 }
 
 // 关闭文件句柄，结构体本身由调用者管理（它可能是栈上的变量）
-static void imgw_file_source_close(void* usd) {
+static void imgw_file_source_destroy(void* usd) {
     imgw_file_source_t* src = (imgw_file_source_t*)usd;
     if (src && 0 <= src->fd) {
         close(src->fd);
@@ -538,7 +538,7 @@ step2: {
         .seek = imgw_file_source_seek,
         .tell = imgw_file_source_tell,
         .query = imgw_file_source_query,
-        .close = imgw_file_source_close,
+        .close = imgw_file_source_destroy,
     };
     memcpy(src, &defs, sizeof(imgw_vfs_source_t));
     return true;

@@ -17,11 +17,11 @@
 cmake_minimum_required(VERSION 4.0)
 project(libjxl_lite LANGUAGES C CXX)
 
-option(JXLL_BUILD_WITH_WRAP "build wrap library: jxlw" ON)
+option(JXLL_BUILD_WITH_WRAP "build wrap library: jxlw" OFF)
 option(JXLW_BUILD_WITH_IMGW "build the extended wrap library base on wrap" OFF)
 option(JXLW_BUILD_WITH_HOARD "build jxlw/imgw with memory pool: slim Hoard" OFF)
-option(JXLW_BUILD_WITH_RPMALLOC "build jxlw/imgw with memory pool: rpmalloc. this support android" ON)
-option(JXLW_BUILD_WITH_TOOLS "build the jxlw/imgw testing tools" ON)
+option(JXLW_BUILD_WITH_RPMALLOC "build jxlw/imgw with memory pool: rpmalloc. this support android" OFF)
+option(JXLW_BUILD_WITH_TOOLS "build the jxlw/imgw testing tools" OFF)
 
 if (JXLW_BUILD_WITH_HOARD AND JXLW_BUILD_WITH_RPMALLOC)
     message(FATAL_ERROR "JXLW_BUILD_WITH_HOARD and JXLW_BUILD_WITH_RPMALLOC cannot be enabled at the same time")
@@ -29,8 +29,8 @@ endif()
 
 option(JXLW_FORCE_STD_CALL "codec export api use __stdcall on window" ON)
 
-set(JXLW_BUILD_WITH_IMGW ON)
 set(JPEGXL_ENABLE_SKCMS ON CACHE BOOL "" FORCE)
+set(JPEGXL_ENABLE_JPEGLI ON CACHE BOOL "" FORCE)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
@@ -54,7 +54,7 @@ if (NOT JXLL_FEATURE_DETECTED)
 
     check_cxx_compiler_flag(-std=c++17 JXLL_HAVE_CXX17_FLAG)
     if (JXLL_HAVE_CXX17_FLAG)
-       check_cxx_compiler_flag(-std=c++26 JXLL_HAVE_CXX26_FLAG)
+        check_cxx_compiler_flag(-std=c++26 JXLL_HAVE_CXX26_FLAG)
     endif()
     set(JXLL_FEATURE_DETECTED ON CACHE BOOL "Feature detection completed")
 endif()
@@ -77,15 +77,15 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # 编译标志
 
 add_definitions(
-  -D__DATE__="redacted"
-  -D__TIMESTAMP__="redacted"
-  -D__TIME__="redacted"
+    -D__DATE__="redacted"
+    -D__TIMESTAMP__="redacted"
+    -D__TIME__="redacted"
 )
 add_compile_options(
-  -funwind-tables
-  -fno-omit-frame-pointer
-  -Wall
-  -Wno-builtin-macro-redefined
+    -funwind-tables
+    -fno-omit-frame-pointer
+    -Wall
+    -Wno-builtin-macro-redefined
 )
 
 # 第三方库
@@ -100,7 +100,7 @@ add_subdirectory(lib)
 #
 # 以下为此仓库新增内容
 if (JXLL_BUILD_WITH_WRAP)
-  file(GLOB JXLW_COMM_SRCS "wrap/comm/*.c")
-  set(JXLW_COMM_INCLUDE "${PROJECT_SOURCE_DIR}/wrap/comm")
-  add_subdirectory("wrap")
+    file(GLOB JXLW_COMM_SRCS "wrap/comm/*.c")
+    set(JXLW_COMM_INCLUDE "${PROJECT_SOURCE_DIR}/wrap/comm")
+    add_subdirectory("wrap")
 endif()

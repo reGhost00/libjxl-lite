@@ -1,0 +1,498 @@
+{
+    "version": 6,
+    "cmakeMinimumRequired": {
+        "major": 4,
+        "minor": 0,
+        "patch": 0
+    },
+    "configurePresets": [
+        {
+            "name": "debug-base",
+            "hidden": true,
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug"
+            }
+        },
+        {
+            "name": "release-base",
+            "hidden": true,
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        },
+        {
+            "name": "libjxl-debug",
+            "inherits": [
+                "debug-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "OFF",
+                "JXLW_BUILD_WITH_IMGW": "OFF",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "OFF"
+            }
+        },
+        {
+            "name": "jxlw-debug",
+            "inherits": [
+                "debug-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "OFF",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "OFF"
+            }
+        },
+        {
+            "name": "jxlw-debug-with-tool",
+            "inherits": [
+                "debug-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "OFF",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "ON"
+            }
+        },
+        {
+            "name": "jxlw-debug-with-hoard",
+            "inherits": [
+                "debug-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "OFF",
+                "JXLW_BUILD_WITH_HOARD": "ON",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "OFF"
+            }
+        },
+        {
+            "name": "jxlw-debug-with-hoard-and-tool",
+            "inherits": [
+                "debug-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "OFF",
+                "JXLW_BUILD_WITH_HOARD": "ON",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "ON"
+            }
+        },
+        {
+            "name": "jxlw-debug-with-rpmalloc",
+            "inherits": [
+                "debug-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "OFF",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "ON",
+                "JXLW_BUILD_WITH_TOOLS": "OFF"
+            }
+        },
+        {
+            "name": "jxlw-debug-with-rpmalloc-and-tool",
+            "inherits": [
+                "debug-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "OFF",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "ON",
+                "JXLW_BUILD_WITH_TOOLS": "ON"
+            }
+        },
+        {
+            "name": "imgw-debug",
+            "inherits": [
+                "debug-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "ON",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "OFF"
+            }
+        },
+        {
+            "name": "imgw-debug-with-tool",
+            "inherits": [
+                "debug-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "ON",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "ON"
+            }
+        },
+        {
+            "name": "imgw-debug-with-hoard",
+            "inherits": [
+                "debug-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "ON",
+                "JXLW_BUILD_WITH_HOARD": "ON",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "OFF"
+            }
+        },
+        {
+            "name": "imgw-debug-with-hoard-and-tool",
+            "inherits": [
+                "debug-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "ON",
+                "JXLW_BUILD_WITH_HOARD": "ON",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "ON"
+            }
+        },
+        {
+            "name": "imgw-debug-with-rpmalloc",
+            "inherits": [
+                "debug-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "ON",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "ON",
+                "JXLW_BUILD_WITH_TOOLS": "OFF"
+            }
+        },
+        {
+            "name": "imgw-debug-with-rpmalloc-and-tool",
+            "inherits": [
+                "debug-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "ON",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "ON",
+                "JXLW_BUILD_WITH_TOOLS": "ON"
+            }
+        },
+        {
+            "name": "libjxl-release",
+            "inherits": [
+                "release-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "OFF",
+                "JXLW_BUILD_WITH_IMGW": "OFF",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "OFF"
+            }
+        },
+        {
+            "name": "jxlw-release",
+            "inherits": [
+                "release-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "OFF",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "OFF"
+            }
+        },
+        {
+            "name": "jxlw-release-with-tool",
+            "inherits": [
+                "release-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "OFF",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "ON"
+            }
+        },
+        {
+            "name": "jxlw-release-with-hoard",
+            "inherits": [
+                "release-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "OFF",
+                "JXLW_BUILD_WITH_HOARD": "ON",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "OFF"
+            }
+        },
+        {
+            "name": "jxlw-release-with-hoard-and-tool",
+            "inherits": [
+                "release-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "OFF",
+                "JXLW_BUILD_WITH_HOARD": "ON",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "ON"
+            }
+        },
+        {
+            "name": "jxlw-release-with-rpmalloc",
+            "inherits": [
+                "release-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "OFF",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "ON",
+                "JXLW_BUILD_WITH_TOOLS": "OFF"
+            }
+        },
+        {
+            "name": "jxlw-release-with-rpmalloc-and-tool",
+            "inherits": [
+                "release-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "OFF",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "ON",
+                "JXLW_BUILD_WITH_TOOLS": "ON"
+            }
+        },
+        {
+            "name": "imgw-release",
+            "inherits": [
+                "release-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "ON",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "OFF"
+            }
+        },
+        {
+            "name": "imgw-release-with-tool",
+            "inherits": [
+                "release-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "ON",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "ON"
+            }
+        },
+        {
+            "name": "imgw-release-with-hoard",
+            "inherits": [
+                "release-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "ON",
+                "JXLW_BUILD_WITH_HOARD": "ON",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "OFF"
+            }
+        },
+        {
+            "name": "imgw-release-with-hoard-and-tool",
+            "inherits": [
+                "release-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "ON",
+                "JXLW_BUILD_WITH_HOARD": "ON",
+                "JXLW_BUILD_WITH_RPMALLOC": "OFF",
+                "JXLW_BUILD_WITH_TOOLS": "ON"
+            }
+        },
+        {
+            "name": "imgw-release-with-rpmalloc",
+            "inherits": [
+                "release-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "ON",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "ON",
+                "JXLW_BUILD_WITH_TOOLS": "OFF"
+            }
+        },
+        {
+            "name": "imgw-release-with-rpmalloc-and-tool",
+            "inherits": [
+                "release-base"
+            ],
+            "cacheVariables": {
+                "JXLL_BUILD_WITH_WRAP": "ON",
+                "JXLW_BUILD_WITH_IMGW": "ON",
+                "JXLW_BUILD_WITH_HOARD": "OFF",
+                "JXLW_BUILD_WITH_RPMALLOC": "ON",
+                "JXLW_BUILD_WITH_TOOLS": "ON"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "libjxl-debug",
+            "displayName": "build libjxl debug",
+            "configurePreset": "libjxl-debug"
+        },
+        {
+            "name": "jxlw-debug",
+            "displayName": "build libjxl wrap debug",
+            "configurePreset": "jxlw-debug"
+        },
+        {
+            "name": "jxlw-debug-with-tool",
+            "displayName": "build libjxl wrap with tools debug",
+            "configurePreset": "jxlw-debug-with-tool"
+        },
+        {
+            "name": "jxlw-debug-with-hoard",
+            "displayName": "build libjxl wrap with hoard debug",
+            "configurePreset": "jxlw-debug-with-hoard"
+        },
+        {
+            "name": "jxlw-debug-with-hoard-and-tool",
+            "displayName": "build libjxl wrap with hoard and tools debug",
+            "configurePreset": "jxlw-debug-with-hoard-and-tool"
+        },
+        {
+            "name": "jxlw-debug-with-rpmalloc",
+            "displayName": "build libjxl wrap with rpmalloc debug",
+            "configurePreset": "jxlw-debug-with-rpmalloc"
+        },
+        {
+            "name": "jxlw-debug-with-rpmalloc-and-tool",
+            "displayName": "build libjxl wrap with rpmalloc and tools debug",
+            "configurePreset": "jxlw-debug-with-rpmalloc-and-tool"
+        },
+        {
+            "name": "imgw-debug",
+            "displayName": "build libjxl wrap extra debug",
+            "configurePreset": "imgw-debug"
+        },
+        {
+            "name": "imgw-debug-with-tool",
+            "displayName": "build libjxl wrap extra with tools debug",
+            "configurePreset": "imgw-debug-with-tool"
+        },
+        {
+            "name": "imgw-debug-with-hoard",
+            "displayName": "build libjxl wrap extra with hoard debug",
+            "configurePreset": "imgw-debug-with-hoard"
+        },
+        {
+            "name": "imgw-debug-with-hoard-and-tool",
+            "displayName": "build libjxl wrap extra with hoard and tools debug",
+            "configurePreset": "imgw-debug-with-hoard-and-tool"
+        },
+        {
+            "name": "imgw-debug-with-rpmalloc",
+            "displayName": "build libjxl wrap extra with rpmalloc debug",
+            "configurePreset": "imgw-debug-with-rpmalloc"
+        },
+        {
+            "name": "imgw-debug-with-rpmalloc-and-tool",
+            "displayName": "build libjxl wrap extra with rpmalloc and tools debug",
+            "configurePreset": "imgw-debug-with-rpmalloc-and-tool"
+        },
+        {
+            "name": "libjxl-release",
+            "displayName": "build libjxl release",
+            "configurePreset": "libjxl-release"
+        },
+        {
+            "name": "jxlw-release",
+            "displayName": "build libjxl wrap release",
+            "configurePreset": "jxlw-release"
+        },
+        {
+            "name": "jxlw-release-with-tool",
+            "displayName": "build libjxl wrap with tools release",
+            "configurePreset": "jxlw-release-with-tool"
+        },
+        {
+            "name": "jxlw-release-with-hoard",
+            "displayName": "build libjxl wrap with hoard release",
+            "configurePreset": "jxlw-release-with-hoard"
+        },
+        {
+            "name": "jxlw-release-with-hoard-and-tool",
+            "displayName": "build libjxl wrap with hoard and tools release",
+            "configurePreset": "jxlw-release-with-hoard-and-tool"
+        },
+        {
+            "name": "jxlw-release-with-rpmalloc",
+            "displayName": "build libjxl wrap with rpmalloc release",
+            "configurePreset": "jxlw-release-with-rpmalloc"
+        },
+        {
+            "name": "jxlw-release-with-rpmalloc-and-tool",
+            "displayName": "build libjxl wrap with rpmalloc and tools release",
+            "configurePreset": "jxlw-release-with-rpmalloc-and-tool"
+        },
+        {
+            "name": "imgw-release",
+            "displayName": "build libjxl wrap extra release",
+            "configurePreset": "imgw-release"
+        },
+        {
+            "name": "imgw-release-with-tool",
+            "displayName": "build libjxl wrap extra with tools release",
+            "configurePreset": "imgw-release-with-tool"
+        },
+        {
+            "name": "imgw-release-with-hoard",
+            "displayName": "build libjxl wrap extra with hoard release",
+            "configurePreset": "imgw-release-with-hoard"
+        },
+        {
+            "name": "imgw-release-with-hoard-and-tool",
+            "displayName": "build libjxl wrap extra with hoard and tools release",
+            "configurePreset": "imgw-release-with-hoard-and-tool"
+        },
+        {
+            "name": "imgw-release-with-rpmalloc",
+            "displayName": "build libjxl wrap extra with rpmalloc release",
+            "configurePreset": "imgw-release-with-rpmalloc"
+        },
+        {
+            "name": "imgw-release-with-rpmalloc-and-tool",
+            "displayName": "build libjxl wrap extra with rpmalloc and tools release",
+            "configurePreset": "imgw-release-with-rpmalloc-and-tool"
+        }
+    ]
+}

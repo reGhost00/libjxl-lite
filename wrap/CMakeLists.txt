@@ -55,7 +55,7 @@ else()
     target_link_libraries(jxlw PRIVATE jxl jpegli-static jxl_threads)
 endif()
 
-if (JXLW_BUILD_WITH_EXTRA)
+if (JXLW_BUILD_WITH_IMGW)
     add_subdirectory(comm/wpl)
     add_subdirectory(imgw)
 endif()

@@ -48,6 +48,13 @@ if (NOT WPL_FEATURE_DETECTED)
     set(WPL_FEATURE_DETECTED ON CACHE INTERNAL "Feature detection completed")
 endif()
 
+if (CMAKE_C_COMPILER_ID MATCHES "Clang")
+    # Clang 会忽略 #pragma GCC target，SSE4.1/AVX2 这样的高基线段会在默认 target 下
+    # 编译失败；SSE2 是 x86_64 基线，保留即可。
+    set(WPL_HAVE_SSE41 "")
+    set(WPL_HAVE_AVX2 "")
+endif()
+
 file(GLOB WPL_SRCS *.c)
 
 add_library(webplite STATIC ${WPL_SRCS})

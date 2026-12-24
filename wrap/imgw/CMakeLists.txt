@@ -22,7 +22,7 @@ add_library(imgw STATIC ${IMGW_SRCS} ${JXLW_COMM_SRCS})
 target_compile_definitions(imgw PRIVATE ${IMGW_ARGS})
 
 if (WIN32 AND JXLW_FORCE_STD_CALL)
-    target_compile_definitions(jxlw PUBLIC JXLW_API_STDCALL)
+    target_compile_definitions(imgw PUBLIC IMGW_API_STDCALL)
 endif()
 if(JXLW_MEMORY_POOL_TARGET)
     target_link_libraries(imgw PRIVATE jxlw webplite ${JXLW_MEMORY_POOL_TARGET})
