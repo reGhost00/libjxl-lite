@@ -320,6 +320,7 @@ static void misc_tracker_free(void* ptr) {
 }
 #else   // JXLW_DEBUG
 #define misc_alloc_track(ptr, size) ptr
+#define misc_tracker_realloc(ptr, size) misc_pool_realloc(ptr, size)
 #define misc_tracker_free(ptr) misc_pool_free(ptr)
 #endif  // JXLW_DEBUG
 

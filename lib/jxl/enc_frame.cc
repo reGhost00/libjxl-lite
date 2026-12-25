@@ -175,15 +175,36 @@ uint32_t GetBitDepth(JxlBitDepth bit_depth, const T& metadata,
   }
 }
 
+bool IsFloatDataType(JxlDataType data_type) {
+  return data_type == JXL_TYPE_FLOAT || data_type == JXL_TYPE_FLOAT16;
+}
+
+bool IsFiniteImage(const Image3F& image) {
+  for (size_t c = 0; c < 3; ++c) {
+    for (size_t y = 0; y < image.ysize(); ++y) {
+      const float* row = image.ConstPlaneRow(c, y);
+      for (size_t x = 0; x < image.xsize(); ++x) {
+        if (!std::isfinite(row[x])) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
 Status CopyColorChannels(JxlChunkedFrameInputSource input, Rect rect,
                          const FrameInfo& frame_info,
                          const ImageMetadata& metadata, ThreadPool* pool,
                          Image3F* color, ImageF* alpha,
-                         bool* has_interleaved_alpha) {
+                         bool* has_interleaved_alpha, bool* has_float_input) {
   JxlPixelFormat format = {4, JXL_TYPE_UINT8, JXL_NATIVE_ENDIAN, 0};
   input.get_color_channels_pixel_format(input.opaque, &format);
   format.align = 0;  // align must be ignored.
   *has_interleaved_alpha = format.num_channels == 2 || format.num_channels == 4;
+  if (IsFloatDataType(format.data_type)) {
+    *has_float_input = true;
+  }
   size_t bits_per_sample =
       GetBitDepth(frame_info.image_bit_depth, metadata, format);
   size_t row_offset;
@@ -228,7 +249,8 @@ Status CopyExtraChannels(JxlChunkedFrameInputSource input, Rect rect,
                          const FrameInfo& frame_info,
                          const ImageMetadata& metadata,
                          bool has_interleaved_alpha, ThreadPool* pool,
-                         std::vector<ImageF>* extra_channels) {
+                         std::vector<ImageF>* extra_channels,
+                         bool* has_float_black) {
   for (size_t ec = 0; ec < metadata.num_extra_channels; ec++) {
     if (has_interleaved_alpha &&
         metadata.extra_channel_info[ec].type == ExtraChannel::kAlpha) {
@@ -239,6 +261,10 @@ Status CopyExtraChannels(JxlChunkedFrameInputSource input, Rect rect,
     }
     JxlPixelFormat ec_format = {1, JXL_TYPE_UINT8, JXL_NATIVE_ENDIAN, 0};
     input.get_extra_channel_pixel_format(input.opaque, ec, &ec_format);
+    if (metadata.extra_channel_info[ec].type == ExtraChannel::kBlack &&
+        IsFloatDataType(ec_format.data_type)) {
+      *has_float_black = true;
+    }
     ec_format.num_channels = 1;
     size_t row_offset;
     auto buffer =
@@ -510,7 +536,14 @@ Status MakeFrameHeader(size_t xsize, size_t ysize,
 
   if (jpeg_data) {
     frame_header->UpdateFlag(false, FrameHeader::kUseDcFrame);
-    frame_header->UpdateFlag(true, FrameHeader::kSkipAdaptiveDCSmoothing);
+    // Skip smoothing if set to 0, default to 444 only and on when set to 1.
+    // Flag is whether to skip, so logic is inverted.
+      if (!((cparams.force_lfs_jpeg_recompression == -1 &&
+        frame_header->chroma_subsampling.Is444()) ||
+        cparams.force_lfs_jpeg_recompression == 1)) {
+        frame_header->UpdateFlag(true,
+        FrameHeader::kSkipAdaptiveDCSmoothing);
+      }
   }
 
   return true;
@@ -1296,6 +1329,9 @@ Status EncodeGlobalACInfo(PassesEncoderState* enc_state, BitWriter* writer,
     }
     size_t num_histogram_groups = shared.num_histograms;
     if (enc_state->streaming_mode) {
+      // In streaming mode we reuse params; thus it might happen that we enable
+      // LZ77 not at the very beginning. So we disable it here for consistency.
+      hist_params.lz77_method = HistogramParams::LZ77Method::kNone;
       size_t prev_num_histograms =
           enc_state->passes[i].codes.encoding_info.size();
       if (enc_state->initialize_global_state) {
@@ -1581,15 +1617,16 @@ Status ComputeEncodingData(
   ImageF* alpha = alpha_eci ? &extra_channels[alpha_idx] : nullptr;
   ImageF* black = black_eci ? &extra_channels[black_idx] : nullptr;
   bool has_interleaved_alpha = false;
+  bool has_float_input = false;
   JxlChunkedFrameInputSource input = frame_data.GetInputSource();
   if (!jpeg_data) {
-    JXL_RETURN_IF_ERROR(CopyColorChannels(input, patch_rect, frame_info,
-                                          metadata->m, pool, &color, alpha,
-                                          &has_interleaved_alpha));
+    JXL_RETURN_IF_ERROR(CopyColorChannels(
+        input, patch_rect, frame_info, metadata->m, pool, &color, alpha,
+        &has_interleaved_alpha, &has_float_input));
   }
-  JXL_RETURN_IF_ERROR(CopyExtraChannels(input, patch_rect, frame_info,
-                                        metadata->m, has_interleaved_alpha,
-                                        pool, &extra_channels));
+  JXL_RETURN_IF_ERROR(CopyExtraChannels(
+      input, patch_rect, frame_info, metadata->m, has_interleaved_alpha, pool,
+      &extra_channels, &has_float_input));
 
   enc_state.cparams = cparams;
 
@@ -1666,6 +1703,16 @@ Status ComputeEncodingData(
       JXL_RETURN_IF_ERROR(ComputeJPEGTranscodingData(
           *jpeg_data, frame_header, pool, &enc_modular, &enc_state));
     } else {
+      // VarDCT operates in floating-point frequency space and cannot represent
+      // non-finite sample values (e.g. NaN/Inf inputs or nonlinear transfer
+      // functions overflowing float32 on extreme float values). Only scan when
+      // a floating-point input buffer could introduce non-finite values, to
+      // avoid overhead on integer input paths.
+      if (has_float_input && (!IsFiniteImage(color) ||
+                              (linear != nullptr && !IsFiniteImage(*linear)))) {
+        return JXL_FAILURE(
+            "Non-finite sample values are not supported in VarDCT mode");
+      }
       JXL_RETURN_IF_ERROR(ComputeVarDCTEncodingData(
           frame_header, linear, &color, group_rect, cms, pool, &enc_modular,
           &enc_state, aux_out));
@@ -1718,7 +1765,8 @@ Status ComputeEncodingData(
 }
 
 Status PermuteGroups(const CompressParams& cparams,
-                     const FrameDimensions& frame_dim, size_t num_passes,
+                     const FrameDimensions& frame_dim,
+                     size_t num_passes, size_t dc_level,
                      std::vector<coeff_order_t>* permutation,
                      std::vector<std::unique_ptr<BitWriter>>* group_codes) {
   const size_t num_groups = frame_dim.num_groups;
@@ -1730,24 +1778,28 @@ Status PermuteGroups(const CompressParams& cparams,
   std::iota(permutation->begin(), permutation->end(), 0);
   std::vector<coeff_order_t> ac_group_order(num_groups);
   std::iota(ac_group_order.begin(), ac_group_order.end(), 0);
-  size_t group_dim = frame_dim.group_dim;
+  const size_t group_dim = frame_dim.group_dim;
 
   // The center of the image is either given by parameters or chosen
   // to be the middle of the image by default if center_x, center_y resp.
   // are not provided.
 
+  // Calculate the coordinate scaling for LF frames.
+  // libjxl only implements 2 LF frames, so won't overflow.
+  const size_t dc_scale = size_t{1} << (3 * dc_level);
+  
   int64_t imag_cx;
   if (cparams.center_x != static_cast<size_t>(-1)) {
-    JXL_RETURN_IF_ERROR(cparams.center_x < frame_dim.xsize);
-    imag_cx = cparams.center_x;
+    imag_cx = cparams.center_x / dc_scale;
+    JXL_RETURN_IF_ERROR(imag_cx < static_cast<int64_t>(frame_dim.xsize));
   } else {
     imag_cx = frame_dim.xsize / 2;
   }
 
   int64_t imag_cy;
   if (cparams.center_y != static_cast<size_t>(-1)) {
-    JXL_RETURN_IF_ERROR(cparams.center_y < frame_dim.ysize);
-    imag_cy = cparams.center_y;
+    imag_cy = cparams.center_y / dc_scale;
+    JXL_RETURN_IF_ERROR(imag_cy < static_cast<int64_t>(frame_dim.ysize));
   } else {
     imag_cy = frame_dim.ysize / 2;
   }
@@ -1832,6 +1884,9 @@ bool CanDoStreamingEncoding(const CompressParams& cparams,
     return false;
   }
   if (cparams.noise == Override::kOn || cparams.patches == Override::kOn) {
+    return false;
+  }
+  if (cparams.modular_mode && cparams.gaborish == Override::kOn) {
     return false;
   }
   if (cparams.progressive_dc != 0 || frame_info.dc_level != 0) {
@@ -2097,7 +2152,8 @@ JXL_NOINLINE Status EncodeFrameStreaming(
   // For ooo mode, also compute inv_perm (encoding_pos → canonical_idx).
   std::vector<coeff_order_t> group_order_perm;
   JXL_RETURN_IF_ERROR(PermuteGroups(cparams, frame_header.ToFrameDimensions(),
-                                    num_passes, &group_order_perm, nullptr));
+                                    num_passes, frame_info.dc_level,
+                                    &group_order_perm, nullptr));
   size_t encoding_pos = 0;
   std::vector<size_t> inv_perm;
   if (ooo) {
@@ -2341,7 +2397,8 @@ Status EncodeFrameOneShot(JxlMemoryManager* memory_manager,
 
   std::vector<coeff_order_t> permutation;
   JXL_RETURN_IF_ERROR(PermuteGroups(cparams, enc_state->shared.frame_dim,
-                                    num_passes, &permutation, &group_codes));
+                                    num_passes, frame_info.dc_level,
+                                    &permutation, &group_codes));
 
   std::vector<size_t> group_sizes;
   group_sizes.reserve(group_codes.size());

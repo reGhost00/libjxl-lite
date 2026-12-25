@@ -4,7 +4,7 @@
 # license that can be found in the LICENSE file.
 
 set(JPEGXL_MAJOR_VERSION 0)
-set(JPEGXL_MINOR_VERSION 12)
+set(JPEGXL_MINOR_VERSION 14)
 set(JPEGXL_PATCH_VERSION 0)
 set(JPEGXL_LIBRARY_VERSION
     "${JPEGXL_MAJOR_VERSION}.${JPEGXL_MINOR_VERSION}.${JPEGXL_PATCH_VERSION}")
@@ -15,7 +15,7 @@ set(JPEGXL_LIBRARY_VERSION
 # It is important to update this value when making incompatible API/ABI changes
 # so that programs that depend on libjxl can update their dependencies. Semantic
 # versioning allows 0.y.z to have incompatible changes in minor versions.
-set(JPEGXL_SO_MINOR_VERSION 12)
+set(JPEGXL_SO_MINOR_VERSION 14)
 if (JPEGXL_MAJOR_VERSION EQUAL 0)
   set(JPEGXL_LIBRARY_SOVERSION
       "${JPEGXL_MAJOR_VERSION}.${JPEGXL_SO_MINOR_VERSION}")
@@ -143,7 +143,9 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU")
   list(APPEND JPEGXL_INTERNAL_FLAGS -Wno-overloaded-virtual)
 endif()
 
-list(APPEND JPEGXL_INTERNAL_FLAGS -DJPEGXL_ENABLE_SKCMS=1)
+if (JPEGXL_ENABLE_SKCMS)
+  list(APPEND JPEGXL_INTERNAL_FLAGS -DJPEGXL_ENABLE_SKCMS=1)
+endif ()
 
 # strips the -internal suffix from all the elements in LIST
 function(strip_internal OUTPUT_VAR LIB_LIST)
@@ -154,17 +156,17 @@ function(strip_internal OUTPUT_VAR LIB_LIST)
   set(${OUTPUT_VAR} ${out_list} PARENT_SCOPE)
 endfunction()
 
-# # set variables for jxl_cms.cmake and jxl.cmake
-# if(IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
-#     set(PKGCONFIG_TARGET_INCLUDES "${CMAKE_INSTALL_INCLUDEDIR}")
-# else()
-#     set(PKGCONFIG_TARGET_INCLUDES "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
-# endif()
-# if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
-#     set(PKGCONFIG_TARGET_LIBS "${CMAKE_INSTALL_LIBDIR}")
-# else()
-#     set(PKGCONFIG_TARGET_LIBS "\${exec_prefix}/${CMAKE_INSTALL_LIBDIR}")
-# endif()
+# set variables for jxl_cms.cmake and jxl.cmake
+if(IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
+    set(PKGCONFIG_TARGET_INCLUDES "${CMAKE_INSTALL_INCLUDEDIR}")
+else()
+    set(PKGCONFIG_TARGET_INCLUDES "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
+endif()
+if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+    set(PKGCONFIG_TARGET_LIBS "${CMAKE_INSTALL_LIBDIR}")
+else()
+    set(PKGCONFIG_TARGET_LIBS "\${exec_prefix}/${CMAKE_INSTALL_LIBDIR}")
+endif()
 
 include(CheckCXXSymbolExists)
 set(PKGCONFIG_CXX_LIB "")
@@ -176,6 +178,13 @@ elseif(LIBCXX)
   set(PKGCONFIG_CXX_LIB "-lc++")
 endif()
 
+# MSVCRT bundles math functions so no explicit libm dependency is required.
+if(MSVC)
+  set(PKGCONFIG_MATH_LIB "")
+else()
+  set(PKGCONFIG_MATH_LIB "-lm")
+endif()
+
 # The jxl_cms library definition.
 include(jxl_cms.cmake)
 # The jxl library definition.
@@ -184,13 +193,8 @@ include(jxl_threads.cmake)
 
 # The in-tree JPEG codec (lib/jpegli/).
 #
-# `lib/jpegli/` is an independent JPEG encoder/decoder that is API/ABI
-# compatible with libjpeg62.  It is used as the JPEG backend of the unified
-# image wrapper in `wrap/`, but it can also be built stand-alone.
-#
-# Note: this uses the fork-owned cmake/jpegli.cmake instead of the upstream
-# lib/jpegli.cmake, because the latter also builds gtest-based test targets
-# (this fork has no googletest) and may be dropped when syncing upstream.
+# Upstream libjxl moved jpegli to a separate project; this fork keeps and
+# maintains lib/jpegli/ separately and builds it with cmake/jpegli.cmake.
 option(JPEGXL_ENABLE_JPEGLI "Build the in-tree jpegli JPEG codec" OFF)
 if (JPEGXL_ENABLE_JPEGLI)
   include(${PROJECT_SOURCE_DIR}/cmake/jpegli.cmake)

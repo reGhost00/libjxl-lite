@@ -14,16 +14,12 @@ list(APPEND JPEGXL_INTERNAL_DEC_SOURCES ${JPEGXL_INTERNAL_DEC_JPEG_SOURCES})
 endif()
 
 if (MSVC)
-  if (CMAKE_BUILD_TYPE IN_LIST "Release;RelWithDebInfo")
-    set(FJXL_COMPILE_FLAGS "/O2")
-  else()
-    set(FJXL_COMPILE_FLAGS "")
-  endif()
+  set(FJXL_COMPILE_OPTIONS "$<$<CONFIG:Release,RelWithDebInfo>:/O2>")
 else()
-  set(FJXL_COMPILE_FLAGS "-O3")
+  set(FJXL_COMPILE_OPTIONS "-O3")
 endif()
 
-set_source_files_properties(jxl/enc_fast_lossless.cc PROPERTIES COMPILE_FLAGS "${FJXL_COMPILE_FLAGS}")
+set_source_files_properties(jxl/enc_fast_lossless.cc PROPERTIES COMPILE_OPTIONS "${FJXL_COMPILE_OPTIONS}")
 
 set(JPEGXL_DEC_INTERNAL_LIBS
   hwy
@@ -211,11 +207,18 @@ set_target_properties(jxl_dec PROPERTIES
   VERSION ${JPEGXL_LIBRARY_VERSION}
   SOVERSION ${JPEGXL_LIBRARY_SOVERSION})
 
-set(LINKER_EXCLUDE_LIBS_FLAG "-Wl,--exclude-libs=ALL")
-include(CheckCSourceCompiles)
-list(APPEND CMAKE_REQUIRED_LINK_OPTIONS ${LINKER_EXCLUDE_LIBS_FLAG})
-check_c_source_compiles("int main(){return 0;}" LINKER_SUPPORT_EXCLUDE_LIBS)
-list(REMOVE_ITEM CMAKE_REQUIRED_LINK_OPTIONS ${LINKER_EXCLUDE_LIBS_FLAG})
+# Check whether the linker support excluding libs
+if (MSVC)
+  # MSVC ignores this flag (with a warning), so CMake thinks it supports that.
+  set(LINKER_EXCLUDE_LIBS_FLAG "")
+  set(LINKER_SUPPORT_EXCLUDE_LIBS FALSE)
+else()
+  set(LINKER_EXCLUDE_LIBS_FLAG "-Wl,--exclude-libs=ALL")
+  include(CheckCSourceCompiles)
+  list(APPEND CMAKE_REQUIRED_LINK_OPTIONS ${LINKER_EXCLUDE_LIBS_FLAG})
+  check_c_source_compiles("int main(){return 0;}" LINKER_SUPPORT_EXCLUDE_LIBS)
+  list(REMOVE_ITEM CMAKE_REQUIRED_LINK_OPTIONS ${LINKER_EXCLUDE_LIBS_FLAG})
+endif()
 
 # Add a jxl.version file as a version script to tag symbols with the
 # appropriate version number. This script is also used to limit what's exposed
@@ -248,13 +251,22 @@ set(JPEGXL_LIBRARY_REQUIRES
 # MSVCRT bundles math functions so no explicit libm dependency is required
 if (BUILD_SHARED_LIBS)
   set(JPEGXL_REQUIRES_TYPE "Requires.private")
+  if(NOT MSVC AND NOT APPLE)
+    set(JPEGXL_PRIVATE_LIBS "-lm ${PKGCONFIG_CXX_LIB}")
+  endif()
 else()
   set(JPEGXL_REQUIRES_TYPE "Requires")
-  if(UNIX)
+  if(NOT MSVC AND NOT APPLE)
     set(JPEGXL_PUBLIC_LIBS "-lm ${PKGCONFIG_CXX_LIB}")
   endif()
 endif()
 
 set(JPEGXL_LIBRARY_MAIN jxl)
 
-configure_file("${CMAKE_CURRENT_SOURCE_DIR}/jxl/libjxl.pc.in" "libjxl.pc" @ONLY)
+# Fix pkg-config file on MSVC when building static libraries.
+if (MSVC AND NOT BUILD_SHARED_LIBS)
+  set(JPEGXL_LIBRARY_MAIN jxl-static)
+endif()
+
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/jxl/libjxl.pc.in"
+               "libjxl.pc" @ONLY)

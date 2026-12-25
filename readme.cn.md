@@ -7,7 +7,7 @@
 `libjxl-lite` 是 [libjxl](https://github.com/libjxl/libjxl) 的精简 fork，面向需要以子模块或轻量静态库方式嵌入 JPEG XL 编解码器的项目。
 项目还在 [`wrap/`](wrap/) 中增加了统一图像编解码封装和一个转换工具。
 
-- 核心基线：上游 libjxl **0.12.0**
+- 核心基线：上游 libjxl **0.14.0**
 - 本 fork 新增：`jxlw`（JPEG + JPEG XL）、`imgw`（增加 PNG / QOI / WebP / BMP / TGA）、内置 `webplite`、可选内存池，以及 `jxlw.convert`（命令行 + FLTK 图形界面）
 
 ## 与上游的差异
@@ -15,8 +15,8 @@
 1. 仅构建核心编码/解码库；上游的 tools、tests、extras、benchmark 和安装规则已移除或禁用。
 2. 仅构建静态库（`BUILD_SHARED_LIBS=OFF`），没有 install 规则。
 3. 颜色管理固定使用内置 `skcms`；`highway`、`brotli`、`skcms` 均从仓库内子模块构建。
-4. 封装层的 JPEG 支持来自仓库内的 `lib/jpegli/`，由 fork 自有的 `cmake/jpegli.cmake` 构建（不使用 libjpeg-turbo 库，只使用 `third_party/libjpeg-turbo/` 中 vendored 的头文件）。
-5. 所有 fork 新增功能都位于 `wrap/` 以及 `lib/` 之外的 fork 自有构建文件中，因此更新上游核心时基本不会冲突。
+4. 封装层的 JPEG 支持来自 fork 单独维护的 `lib/jpegli/`（上游已不再包含），由 fork 自有的 `cmake/jpegli.cmake` 构建（不使用 libjpeg-turbo 库，只使用 `third_party/libjpeg-turbo/` 中 vendored 的头文件）。
+5. fork 自有代码位于 `wrap/`、fork 自有构建文件以及单独维护的 `lib/jpegli/` 中；上游核心更新通过 `scripts/sync-upstream.js` 完成。
 6. 目标工具链：较新的 GCC / Clang（支持 C23 / C++26；核心 libjxl 在无 C++26 时可回退到 C++17），主要面向 Windows（MSYS2 / MinGW）和 Linux 的 x86_64。不支持 MSVC。
 
 ## 组件
@@ -24,7 +24,7 @@
 | 组件 | CMake target | 公开头文件 | 说明 |
 |------|--------------|------------|------|
 | libjxl 核心 | `jxl`、`jxl_dec`、`jxl_cms`、`jxl_threads` | `lib/include/jxl/*.h` | 上游 JPEG XL 编解码器、CMS 和线程运行器 |
-| jpegli | `jpegli-static` | 内部使用 | 仓库内 JPEG 编解码器，作为 `jxlw` 的 JPEG 后端 |
+| jpegli | `jpegli-static` | 内部使用 | fork 单独维护的 JPEG 编解码器，作为 `jxlw` 的 JPEG 后端 |
 | `jxlw` | `jxlw` | `wrap/jxlw.h` | 纯 C、stb 风格的 JPEG / JPEG XL 统一 API |
 | `imgw` | `imgw`、`webplite` | `wrap/imgw/imgw.h` | 在 `jxlw` 基础上增加 PNG、QOI、WebP、BMP、TGA |
 | 内存池 | `slim` 或 `rpmalloc` | - | `jxlw` / `imgw` / `webplite` 可选共享分配器 |
@@ -82,7 +82,7 @@ jxlw.convert [options] <input>
 ## 目录结构
 
 ```text
-lib/                 核心 libjxl + lib/jpegli（上游同步区）
+lib/                 核心 libjxl（上游同步区）+ fork 单独维护的 lib/jpegli
 lib/include/jxl/     公开的 JPEG XL 头文件
 third_party/         brotli / highway / skcms 子模块，vendored libjpeg-turbo 头文件
 cmake/               fork 自有构建模块，包括 cmake/jpegli.cmake
@@ -190,77 +190,52 @@ int main(void) {
 
 ## 更新上游 libjxl
 
-> **不要**直接 `git merge` 上游 main 或 tag：本 fork 删除或改写了大量路径（例如 `lib/extras/`、上游 cmake 文件和顶层构建文件），merge 会产生大量冲突。  
-> 当前做法是：用上游发布包覆盖 `lib/`，恢复 fork 自有的 5 个 `lib/*.cmake` 文件，再删除上游独有文件。
+> **不要**直接 `git merge` 上游 main 或 tag：本 fork 删除或改写了大量路径（例如 `lib/extras/`、上游 cmake 文件和顶层构建文件），merge 会产生大量冲突。
 
-当前已同步版本：**0.12.0**。差异背景和早期详细说明见 [`docs/upstream-sync.zh-CN.md`](docs/upstream-sync.zh-CN.md)。
+当前已同步版本：**0.14.0**。上游现在已不再包含 `lib/jpegli/`，本 fork 单独维护和更新 `lib/jpegli/`。完整说明见 [`docs/upstream-sync.zh-CN.md`](docs/upstream-sync.zh-CN.md)。
 
-### 步骤
+### 一键同步（Node.js 脚本）
 
-1. 确保工作区干净并新建分支：
+从 <https://github.com/libjxl/libjxl/releases> 下载对应版本的 **Source code (tar.gz)**（不要 git clone），解压到 `upstream/`（其中必须包含 `upstream/lib/CMakeLists.txt`），然后运行：
 
 ```bash
-git switch -c sync-upstream-<version>
-git status
+node scripts/sync-upstream.js --dry-run upstream   # 预览
+node scripts/sync-upstream.js upstream             # 执行
 ```
 
-2. 从 <https://github.com/libjxl/libjxl/releases> 下载对应版本的 **Source code (tar.gz)**（不要 git clone），解压到临时目录。
+脚本会：
 
-3. 保存 `lib/` 中 fork 自有的 cmake 文件，用上游 `lib/` 替换，然后恢复这些文件：
+- 复制 `upstream/lib/` 中的核心文件，并删除过期/排除的文件；
+- 排除 `lib/extras/`、`BUILD`、`lib.gni`、`jxl_tests.cmake`、`jxl_extras.cmake`、`jxl_benchmark.cmake`、`jxl_lists.bzl`、`jxl_vars.bzl`、`gbench_main.cc`；
+- 保留 fork 自有的 `lib/CMakeLists.txt`、`lib/jxl.cmake`、`lib/jxl_cms.cmake`、`lib/jxl_threads.cmake`、`lib/jpegli/` 和 `lib/jxl/base/include_jpeglib.h`；
+- 直接采用上游的 `lib/jxl_lists.cmake`（只含核心源文件列表）；
+- 自动更新 `lib/CMakeLists.txt` 中的版本号；
+- 检查 `cmake/jpegli.cmake` 的 `JPEGLI_INTERNAL_SOURCES` 中列出的文件是否都存在。
 
-```bash
-UPSTREAM=/tmp/libjxl-X.Y.Z
-mkdir -p /tmp/libjxl-lite-cmake
-cp lib/CMakeLists.txt lib/jxl.cmake lib/jxl_cms.cmake \
-   lib/jxl_threads.cmake lib/jxl_lists.cmake /tmp/libjxl-lite-cmake/
+脚本**不会**自动合并 4 个 fork 自有 cmake 文件中上游的构建逻辑改动，也**不会**修改 `lib/jpegli/`。执行后需要：
 
-rm -rf lib
-cp -r "$UPSTREAM/lib" lib
-cp /tmp/libjxl-lite-cmake/* lib/
-```
-
-4. 删除本 fork 不保留的上游独有路径：
-
-```bash
-rm -rf lib/extras
-rm -f lib/BUILD lib/lib.gni lib/gbench_main.cc lib/jpegli.cmake \
-      lib/jxl_benchmark.cmake lib/jxl_extras.cmake lib/jxl_lists.bzl \
-      lib/jxl_tests.cmake lib/jxl_vars.bzl
-```
-
-5. **手动**把上游的必要改动合并进这 5 个 fork 自有文件（不要整文件盲覆盖）：
-
-- `lib/CMakeLists.txt`：同步上游的 `JPEGXL_MAJOR_VERSION` / `JPEGXL_MINOR_VERSION` / `JPEGXL_PATCH_VERSION` 和 `JPEGXL_SO_MINOR_VERSION`；保留 fork 的 skcms / jpegli 配置（`include(jxl_cms.cmake)`、`include(jxl.cmake)`、`include(jxl_threads.cmake)` 以及 `cmake/jpegli.cmake` 的 include）。
-- `lib/jxl_lists.cmake`：合并上游核心源文件的新增/删除，同时保留 `cmake/jpegli.cmake` 需要的 `JPEGXL_INTERNAL_JPEGLI_*` 列表（以及其他 fork 保留的列表）。
-- `lib/jxl.cmake`、`lib/jxl_cms.cmake`、`lib/jxl_threads.cmake`：保留 fork 的“静态 / 无 install / 仅 skcms”裁剪，同时手动移植新版本核心所需的构建标志和源文件引用。
-- 同步上游的 `lib/jpegli/`；确认 `cmake/jpegli.cmake` 仍与 jpegli 源码匹配，并检查 `third_party/libjpeg-turbo/` 中 vendored 的头文件是否仍兼容，必要时单独更新这些头文件。
-
-6. 不要修改 `lib/` 之外的 fork 自有区域：顶层 `CMakeLists.txt`、`CMakePresets.json`、`cmake/`、`third_party/CMakeLists.txt`、`third_party/libjpeg-turbo/`、`wrap/`、`docs/`、`assets/`、`README.md`、`readme.cn.md`。如果新上游核心需要更新的 `third_party/highway`、`third_party/brotli` 或 `third_party/skcms`，把对应子模块更新到该上游版本所使用的提交；只有必要时才修改 `third_party/CMakeLists.txt`。
-
-7. 检查、编译并提交：
+1. 手动对比并合并 `lib/CMakeLists.txt`、`lib/jxl.cmake`、`lib/jxl_cms.cmake`、`lib/jxl_threads.cmake` 的上游改动（与 `upstream/lib/*.cmake` 对比；保留 fork 的无 install、静态库、固定 skcms 和 jpegli include）。
+2. 需要时单独更新 `lib/jpegli/`：替换源码目录，更新 `cmake/jpegli.cmake` 的 `JPEGLI_INTERNAL_SOURCES`，保留 `lib/jxl/base/include_jpeglib.h`，并检查 `third_party/libjpeg-turbo/` 的 vendored 头文件。
+3. 如果新核心需要更新的 `third_party/highway`、`third_party/brotli` 或 `third_party/skcms`，把对应子模块更新到该上游版本使用的提交。
+4. 编译验证：
 
 ```bash
-git add -A lib
-git diff --cached --stat
-
-# 分别验证纯核心构建和完整封装 + 工具构建
+git status --short -- lib
 cmake --preset libjxl-release && cmake --build --preset libjxl-release
 cmake --preset imgw-release-with-tool && cmake --build --preset imgw-release-with-tool
-
-git commit -m "bump upstream libjxl to <version>"
 ```
 
-同步完成后，记得更新 [`docs/upstream-sync.zh-CN.md`](docs/upstream-sync.zh-CN.md) 的版本对应表，以及两份 README 顶部的基线版本说明。
+5. 更新 [`docs/upstream-sync.zh-CN.md`](docs/upstream-sync.zh-CN.md) 的版本对应表以及两份 README 顶部的基线版本，然后提交。
 
 ### 注意事项
 
-- 替换 `lib/` 并执行 `git add -A lib` 会自然处理上游新增、删除和重命名的文件；复制后请用 `git status --short -- lib` 确认。
+- 脚本会自动处理上游在 `lib/` 下新增、删除和重命名的文件；手动操作时使用 `git add -A lib`。
 - Windows 开启 CRLF 转换时，`git status` 可能显示大量仅行尾不同的改动，用 `git diff -w` 查看真实内容差异。
-- 永远不要覆盖 5 个 fork 自有的 `lib/*.cmake` 文件，也不要删除 `JPEGXL_INTERNAL_JPEGLI_*` 源文件列表。
+- 永远不要直接覆盖 4 个 fork 自有的 cmake 文件；jpegli 单独维护，不能被上游同步删除。
 
 ## 文档
 
-- [`docs/upstream-sync.zh-CN.md`](docs/upstream-sync.zh-CN.md) — 与上游差异及同步流程（背景说明；部分内容早于当前 `jxlw`/`imgw` 结构）。
+- [`docs/upstream-sync.zh-CN.md`](docs/upstream-sync.zh-CN.md) — 与上游差异、`scripts/sync-upstream.js` 使用流程以及 jpegli 单独更新说明。
 - [`docs/technical-overview.zh-CN.md`](docs/technical-overview.zh-CN.md) — libjxl 架构、编解码调用栈及 jpegli 的关系。
 - [`docs/wrapper-design.zh-CN.md`](docs/wrapper-design.zh-CN.md) — 早期 `wrap` / `jxlimg` 阶段的设计记录。
 - [`wrap/jxlw.h`](wrap/jxlw.h) 与 [`wrap/imgw/imgw.h`](wrap/imgw/imgw.h) — 当前公开 API 的权威说明。

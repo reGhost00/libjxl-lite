@@ -7,7 +7,7 @@
 `libjxl-lite` is a stripped-down fork of [libjxl](https://github.com/libjxl/libjxl) for projects that want to embed the JPEG XL codec as a submodule or a lightweight static library.
 It also adds a unified image codec layer and a converter tool under [`wrap/`](wrap/).
 
-- Core baseline: upstream libjxl **0.12.0**
+- Core baseline: upstream libjxl **0.14.0**
 - Fork additions: `jxlw` (JPEG + JPEG XL), `imgw` (adds PNG / QOI / WebP / BMP / TGA), bundled `webplite`, optional memory pools, and `jxlw.convert` (CLI + FLTK GUI)
 
 ## Differences from upstream
@@ -15,8 +15,8 @@ It also adds a unified image codec layer and a converter tool under [`wrap/`](wr
 1. Only the core encode/decode libraries are built; upstream tools, tests, extras, benchmarks and install rules are removed or disabled.
 2. Static libraries only (`BUILD_SHARED_LIBS=OFF`), no install rules.
 3. Color management is fixed to the in-tree `skcms`; `highway`, `brotli` and `skcms` are built from the bundled submodules.
-4. JPEG support in the wrapper comes from the in-tree `lib/jpegli/`, built by the fork-owned `cmake/jpegli.cmake` (no libjpeg-turbo library, only its vendored headers in `third_party/libjpeg-turbo/`).
-5. All fork-specific functionality lives in `wrap/` and in fork-owned build files outside `lib/`, so upstream core code can be updated with minimal interference.
+4. JPEG support in the wrapper comes from the fork-maintained `lib/jpegli/` (upstream no longer ships it), built by the fork-owned `cmake/jpegli.cmake` (no libjpeg-turbo library, only its vendored headers in `third_party/libjpeg-turbo/`).
+5. Fork-specific code lives in `wrap/`, fork-owned build files and the separately maintained `lib/jpegli/`; upstream core updates are applied with `scripts/sync-upstream.js`.
 6. Target toolchain: recent GCC / Clang with C23 and C++26 support (core libjxl can fall back to C++17), mainly on x86_64 under MSYS2/MinGW (Windows) and Linux. MSVC is not supported.
 
 ## Components
@@ -24,7 +24,7 @@ It also adds a unified image codec layer and a converter tool under [`wrap/`](wr
 | Component | CMake target(s) | Public header | Description |
 |-----------|-----------------|---------------|-------------|
 | libjxl core | `jxl`, `jxl_dec`, `jxl_cms`, `jxl_threads` | `lib/include/jxl/*.h` | Upstream JPEG XL encoder/decoder, CMS and thread runners |
-| jpegli | `jpegli-static` | internal | In-tree JPEG codec used as the JPEG backend of `jxlw` |
+| jpegli | `jpegli-static` | internal | Fork-maintained JPEG codec used as the JPEG backend of `jxlw` |
 | `jxlw` | `jxlw` | `wrap/jxlw.h` | Pure C, stb-style unified API for JPEG and JPEG XL |
 | `imgw` | `imgw`, `webplite` | `wrap/imgw/imgw.h` | Extends `jxlw` with PNG, QOI, WebP, BMP and TGA |
 | Memory pools | `slim` or `rpmalloc` | - | Optional allocator shared by `jxlw` / `imgw` / `webplite` |
@@ -82,7 +82,7 @@ jxlw.convert [options] <input>
 ## Repository layout
 
 ```text
-lib/                 Core libjxl + lib/jpegli (upstream sync area)
+lib/                 Core libjxl (upstream sync area) + fork-maintained lib/jpegli
 lib/include/jxl/     Public JPEG XL headers
 third_party/         brotli / highway / skcms submodules, vendored libjpeg-turbo headers
 cmake/               Fork-owned build modules, including cmake/jpegli.cmake
@@ -190,77 +190,52 @@ The `imgw` API mirrors `jxlw`: replace the prefix with `imgw_` and include `imgw
 
 ## Updating from upstream libjxl
 
-> Do **not** `git merge` upstream/main or an upstream tag: this fork deletes and rewrites paths (for example `lib/extras/`, upstream cmake files and top-level build files), so a merge produces hundreds of conflicts.  
-> The current procedure is to copy upstream's `lib/` into the fork, restore the fork-owned cmake files from `lib/`, and delete upstream-only files.
+> Do **not** `git merge` upstream/main or an upstream tag: this fork deletes and rewrites paths (for example `lib/extras/`, upstream cmake files and top-level build files), so a merge produces hundreds of conflicts.
 
-Current synchronized version: **0.12.0**. Background and the older detailed notes are in [`docs/upstream-sync.zh-CN.md`](docs/upstream-sync.zh-CN.md).
+Current synchronized version: **0.14.0**. Since upstream no longer ships `lib/jpegli/`, this fork keeps and updates `lib/jpegli/` separately. The full guide is in [`docs/upstream-sync.zh-CN.md`](docs/upstream-sync.zh-CN.md).
 
-### Steps
+### One-click sync (Node.js)
 
-1. Start from a clean tree and create a branch:
+Extract the upstream release **Source code (tar.gz)** (not a git clone) from <https://github.com/libjxl/libjxl/releases> into a directory such as `upstream/` (it must contain `upstream/lib/CMakeLists.txt`), then run:
 
 ```bash
-git switch -c sync-upstream-<version>
-git status
+node scripts/sync-upstream.js --dry-run upstream   # preview
+node scripts/sync-upstream.js upstream             # apply
 ```
 
-2. Download the upstream release **Source code (tar.gz)** (not a git clone) from <https://github.com/libjxl/libjxl/releases> and extract it to a temporary directory.
+The script:
 
-3. Save the fork-owned cmake files inside `lib/`, replace `lib/` with upstream's `lib/`, then restore the fork-owned files:
+- copies core files from `upstream/lib/` and removes stale/excluded files;
+- excludes `lib/extras/`, `BUILD`, `lib.gni`, `jxl_tests.cmake`, `jxl_extras.cmake`, `jxl_benchmark.cmake`, `jxl_lists.bzl`, `jxl_vars.bzl`, `gbench_main.cc`;
+- preserves fork-owned `lib/CMakeLists.txt`, `lib/jxl.cmake`, `lib/jxl_cms.cmake`, `lib/jxl_threads.cmake`, `lib/jpegli/` and `lib/jxl/base/include_jpeglib.h`;
+- takes `lib/jxl_lists.cmake` directly from upstream (core source lists only);
+- updates the version numbers in `lib/CMakeLists.txt` automatically;
+- checks that all files in `JPEGLI_INTERNAL_SOURCES` (`cmake/jpegli.cmake`) exist.
 
-```bash
-UPSTREAM=/tmp/libjxl-X.Y.Z
-mkdir -p /tmp/libjxl-lite-cmake
-cp lib/CMakeLists.txt lib/jxl.cmake lib/jxl_cms.cmake \
-   lib/jxl_threads.cmake lib/jxl_lists.cmake /tmp/libjxl-lite-cmake/
+It does **not** auto-merge upstream build-logic changes in the 4 fork-owned cmake files and does **not** touch `lib/jpegli/`. After it runs:
 
-rm -rf lib
-cp -r "$UPSTREAM/lib" lib
-cp /tmp/libjxl-lite-cmake/* lib/
-```
-
-4. Delete upstream-only paths that this fork does not keep:
-
-```bash
-rm -rf lib/extras
-rm -f lib/BUILD lib/lib.gni lib/gbench_main.cc lib/jpegli.cmake \
-      lib/jxl_benchmark.cmake lib/jxl_extras.cmake lib/jxl_lists.bzl \
-      lib/jxl_tests.cmake lib/jxl_vars.bzl
-```
-
-5. Manually merge upstream changes into the 5 fork-owned files in `lib/` (do not blindly replace them):
-
-- `lib/CMakeLists.txt`: update `JPEGXL_MAJOR_VERSION` / `JPEGXL_MINOR_VERSION` / `JPEGXL_PATCH_VERSION` and `JPEGXL_SO_MINOR_VERSION`; keep the fork's skcms/jpegli setup (`include(jxl_cms.cmake)`, `include(jxl.cmake)`, `include(jxl_threads.cmake)`, and the `cmake/jpegli.cmake` include).
-- `lib/jxl_lists.cmake`: merge upstream additions/removals of core source files, while keeping the `JPEGXL_INTERNAL_JPEGLI_*` lists (and other fork-retained lists) required by `cmake/jpegli.cmake`.
-- `lib/jxl.cmake`, `lib/jxl_cms.cmake`, `lib/jxl_threads.cmake`: keep the fork's trimmed static/no-install/skcms-only configuration, and manually port any new upstream build flags or source references needed by the new core.
-- Keep `lib/jpegli/` synced from upstream; verify `cmake/jpegli.cmake` still matches the jpegli sources and the vendored headers in `third_party/libjpeg-turbo/`. If jpegli now requires newer libjpeg-turbo headers, update those vendored headers separately.
-
-6. Do not touch the fork-owned areas outside `lib/`: top-level `CMakeLists.txt`, `CMakePresets.json`, `cmake/`, `third_party/CMakeLists.txt`, `third_party/libjpeg-turbo/`, `wrap/`, `docs/`, `assets/`, `README.md`, `readme.cn.md`. If the new upstream core needs newer `third_party/highway`, `third_party/brotli` or `third_party/skcms`, update those submodules to the revisions used by that upstream release; update `third_party/CMakeLists.txt` only if necessary.
-
-7. Review, build and commit:
+1. Manually review/merge upstream changes in `lib/CMakeLists.txt`, `lib/jxl.cmake`, `lib/jxl_cms.cmake`, `lib/jxl_threads.cmake` (compare with `upstream/lib/*.cmake`; keep the fork's trimmed static/no-install/skcms-only setup and jpegli include).
+2. Update `lib/jpegli/` separately if needed: replace the source directory, update `JPEGLI_INTERNAL_SOURCES` in `cmake/jpegli.cmake`, keep `lib/jxl/base/include_jpeglib.h`, and check the vendored headers in `third_party/libjpeg-turbo/`.
+3. If the new core requires newer `third_party/highway`, `third_party/brotli` or `third_party/skcms`, update those submodules to the revisions used by that upstream release.
+4. Build and verify:
 
 ```bash
-git add -A lib
-git diff --cached --stat
-
-# Verify both the core-only and the full wrapper + tool builds
+git status --short -- lib
 cmake --preset libjxl-release && cmake --build --preset libjxl-release
 cmake --preset imgw-release-with-tool && cmake --build --preset imgw-release-with-tool
-
-git commit -m "bump upstream libjxl to <version>"
 ```
 
-Also record the new version in the version table of [`docs/upstream-sync.zh-CN.md`](docs/upstream-sync.zh-CN.md), and update the baseline version at the top of both READMEs.
+5. Update the version table in [`docs/upstream-sync.zh-CN.md`](docs/upstream-sync.zh-CN.md) and the baseline version at the top of both READMEs, then commit.
 
 ### Notes
 
-- Upstream files added, removed or renamed under `lib/` are picked up by replacing `lib/` and running `git add -A lib`; check `git status --short -- lib` after the copy.
+- Upstream files added, removed or renamed under `lib/` are handled automatically by the script; when copying manually, use `git add -A lib`.
 - On Windows with CRLF conversion, `git status` may list many whitespace-only changes; use `git diff -w` to inspect real content changes.
-- Never overwrite the 5 fork-owned `lib/*.cmake` files blindly, and never drop the `JPEGXL_INTERNAL_JPEGLI_*` source lists.
+- Never blindly overwrite the 4 fork-owned cmake files; jpegli is maintained separately and must not be removed by upstream sync.
 
 ## Documentation
 
-- [`docs/upstream-sync.zh-CN.md`](docs/upstream-sync.zh-CN.md) — upstream differences and sync workflow (background; some sections predate the current `jxlw`/`imgw` layout).
+- [`docs/upstream-sync.zh-CN.md`](docs/upstream-sync.zh-CN.md) — upstream differences, the `scripts/sync-upstream.js` workflow and separate jpegli update instructions.
 - [`docs/technical-overview.zh-CN.md`](docs/technical-overview.zh-CN.md) — libjxl architecture, decode/encode call stacks and jpegli relationship.
 - [`docs/wrapper-design.zh-CN.md`](docs/wrapper-design.zh-CN.md) — design notes from the earlier `wrap` / `jxlimg` iteration.
 - [`wrap/jxlw.h`](wrap/jxlw.h) and [`wrap/imgw/imgw.h`](wrap/imgw/imgw.h) — authoritative public API documentation.

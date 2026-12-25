@@ -14,9 +14,67 @@
 #     the standard used by the rest of the project.
 #
 # Include this from lib/CMakeLists.txt so that the relative source paths in
-# JPEGXL_INTERNAL_JPEGLI_SOURCES resolve against lib/.
+# JPEGLI_INTERNAL_SOURCES resolve against lib/.
+# jpegli is no longer part of upstream libjxl; keep this source list up to date
+# when lib/jpegli/ is updated separately.
 
-include(${PROJECT_SOURCE_DIR}/lib/jxl_lists.cmake)
+set(JPEGLI_INTERNAL_SOURCES
+  jpegli/adaptive_quantization.cc
+  jpegli/adaptive_quantization.h
+  jpegli/bit_writer.cc
+  jpegli/bit_writer.h
+  jpegli/bitstream.cc
+  jpegli/bitstream.h
+  jpegli/color_quantize.cc
+  jpegli/color_quantize.h
+  jpegli/color_transform.cc
+  jpegli/color_transform.h
+  jpegli/common.cc
+  jpegli/common.h
+  jpegli/common_internal.h
+  jpegli/dct-inl.h
+  jpegli/decode.cc
+  jpegli/decode.h
+  jpegli/decode_internal.h
+  jpegli/decode_marker.cc
+  jpegli/decode_marker.h
+  jpegli/decode_scan.cc
+  jpegli/decode_scan.h
+  jpegli/destination_manager.cc
+  jpegli/downsample.cc
+  jpegli/downsample.h
+  jpegli/encode.cc
+  jpegli/encode.h
+  jpegli/encode_finish.cc
+  jpegli/encode_finish.h
+  jpegli/encode_internal.h
+  jpegli/encode_streaming.cc
+  jpegli/encode_streaming.h
+  jpegli/entropy_coding-inl.h
+  jpegli/entropy_coding.cc
+  jpegli/entropy_coding.h
+  jpegli/error.cc
+  jpegli/error.h
+  jpegli/huffman.cc
+  jpegli/huffman.h
+  jpegli/idct.cc
+  jpegli/idct.h
+  jpegli/input.cc
+  jpegli/input.h
+  jpegli/memory_manager.cc
+  jpegli/memory_manager.h
+  jpegli/quant.cc
+  jpegli/quant.h
+  jpegli/render.cc
+  jpegli/render.h
+  jpegli/simd.cc
+  jpegli/simd.h
+  jpegli/source_manager.cc
+  jpegli/transpose-inl.h
+  jpegli/types.h
+  jpegli/upsample.cc
+  jpegli/upsample.h
+)
 
 set(JPEGLI_INTERNAL_LIBS
   hwy
@@ -45,7 +103,7 @@ configure_file(
   ${PROJECT_SOURCE_DIR}/third_party/libjpeg-turbo/jmorecfg.h
   ${CMAKE_CURRENT_BINARY_DIR}/include/jpegli/jmorecfg.h COPYONLY)
 
-add_library(jpegli-static STATIC ${JPEGXL_INTERNAL_JPEGLI_SOURCES})
+add_library(jpegli-static STATIC ${JPEGLI_INTERNAL_SOURCES})
 target_compile_options(jpegli-static PRIVATE "${JPEGXL_INTERNAL_FLAGS}")
 set_property(TARGET jpegli-static PROPERTY POSITION_INDEPENDENT_CODE ON)
 target_include_directories(jpegli-static PRIVATE
