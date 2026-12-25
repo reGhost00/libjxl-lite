@@ -1,4 +1,4 @@
-/* stb_image_resize2 - v2.51 - public domain image resizing
+/* stb_image_resize2 - v2.52 - public domain image resizing
 
    by Jeff Roberts (v2) and Jorge L Rodriguez
    http://github.com/nothings/stb
@@ -65,7 +65,7 @@
 
          On Microsoft compilers, we automatically turn on SIMD for 64-bit x64 and
          ARM; for 32-bit x86 and ARM, you select SIMD mode by defining STBIR_SSE2 or
-         STBIR_NEON. 
+         STBIR_NEON.
 
          For AVX and AVX2, we auto-select it by detecting the /arch:AVX
          or /arch:AVX2 switches. You can also always manually turn SSE2, AVX or AVX2
@@ -295,7 +295,7 @@
          using the stbir_set_filter_callbacks_new function.
 
       PROGRESS
-         For interactive use with slow resize operations, you can use the 
+         For interactive use with slow resize operations, you can use the
          scanline callbacks in the extended API. It would have to be a *very* large
          image resample to need progress though - we're very fast.
 
@@ -304,7 +304,7 @@
 
       CACHE SIZE
          A resize is run in column slices sized so that its working memory fits
-         the L2 cache. By default, the L2 size is read with cpuid on x86 (and a L2 
+         the L2 cache. By default, the L2 size is read with cpuid on x86 (and a L2
          of a megabyte or more is treated as 512 KB, to keep the internal memory
          down), and taken as 256 KB on other cpus. If that isn't right for you,
          set stbir_l2_cache_size_override (bytes) before resizing, and it is used
@@ -341,31 +341,34 @@
       Nathan Reed: warning fixes for 1.0
 
    REVISIONS
-      2.51 (2026-11-17) Visual C++ 6 compatibility. 
+      2.52 (2026-12-23) fixed a harmless thread data race warning in thread
+                          sanitizer, fixed a doc define error (thanks James
+                          Dolan, Mercury233 and ElectLive).
+      2.51 (2026-11-17) Visual C++ 6 compatibility.
       2.50 (2026-10-07) Big performance release, especially for large and/or
                         threaded resizes! New stuff:
-                          - Resizes now run in column slices sized to the L2 cache 
-                            (auto-detected, or set stbir_l2_cache_size_override), 
-                            which is 1.6-3x faster on large resizes (more when 
+                          - Resizes now run in column slices sized to the L2 cache
+                            (auto-detected, or set stbir_l2_cache_size_override),
+                            which is 1.6-3x faster on large resizes (more when
                             threaded) and uses far less temp memory.
-                          - Coefficient sets for rational scales are now shared, 
+                          - Coefficient sets for rational scales are now shared,
                             using much less memory for these resizes (and faster).
                           - Rational downsamples now get faster dedicated kernels
                             (20-30% faster).
-                          - Added horizontal gather kernels up to 17 taps, so 
-                            4-tap filters stay on the fast gather path down to 
+                          - Added horizontal gather kernels up to 17 taps, so
+                            4-tap filters stay on the fast gather path down to
                             4:1 (20-30% faster than scatter path). Useful in mip
                             chain generation loops.
                           - For each resize, we adjust the offset of the internal
                             buffers to avoid 4K aliasing with the input buffer
                             (avoids random 40% slowdowns).
                           - New model for estimating vertical or horizontal first
-                            mode. Much better at predicting best direction (lots 
+                            mode. Much better at predicting best direction (lots
                             of resizes faster 30%-40% with this change).
                           - Added a model of thread addition improvement - if you
-                            ask for 32 threads for example, the model will only use 
-                            the thread count that will improve performance (some 
-                            users were estimating this themselves - this should 
+                            ask for 32 threads for example, the model will only use
+                            the thread count that will improve performance (some
+                            users were estimating this themselves - this should
                             be more accurate).
                           - 1 channel downsizes 30-40% faster (SIMD across samples).
                           - Added some new AVX kernels and optimizations.
@@ -379,19 +382,19 @@
                           - Point sampling now actually does point sampling when
                             downsampling (previously only upsamples were point
                             sampled, down was averaged).
-                          - Added 64-bit strides so that you can resize over the 
+                          - Added 64-bit strides so that you can resize over the
                             2^30 with manual tiling (calling resize multiple
                             times over the 64-bit area).
                           - Windows ARM64EC support (thanks navvyswethgraphics)
                           - Lots of little bugfixes in unusual corner cases.
                         NOTE THAT 2.50 IS NOT deterministic with prior versions
-                        (among other improvements: coefficients calculated more 
+                        (among other improvements: coefficients calculated more
                         precisely, new v-first vs  h-first decisions, etc).
 
-      2.18 (2026-03-25) fixed coefficient calculation when skipping a coefficient off 
-                          the left side of the window, added non-aligned access safe 
-                          memcpy mode for scalar path, fixed various typos, and fixed 
-                          define error in the float clamp output mode. 
+      2.18 (2026-03-25) fixed coefficient calculation when skipping a coefficient off
+                          the left side of the window, added non-aligned access safe
+                          memcpy mode for scalar path, fixed various typos, and fixed
+                          define error in the float clamp output mode.
       2.17 (2025-10-25) silly format bug in easy-to-use APIs.
       2.16 (2025-10-21) fixed the easy-to-use APIs to allow inverted bitmaps (negative
                           strides), fix vertical filter kernel callback, fix threaded
@@ -400,9 +403,9 @@
       2.15 (2025-07-17) fixed an assert in debug mode when using floats with input
                           callbacks, work around GCC warning when adding to null ptr
                           (thanks Johannes Spohr and Pyry Kovanen).
-      2.14 (2025-05-09) fixed a bug using downsampling gather horizontal first, and 
+      2.14 (2025-05-09) fixed a bug using downsampling gather horizontal first, and
                           scatter with vertical first.
-      2.13 (2025-02-27) fixed a bug when using input callbacks, turned off simd for 
+      2.13 (2025-02-27) fixed a bug when using input callbacks, turned off simd for
                           tiny-c, fixed some variables that should have been static,
                           fixes a bug when calculating temp memory with resizes that
                           exceed 2GB of temp memory (very large resizes).
@@ -417,11 +420,11 @@
       2.08 (2024-06-10) fix for RGB->BGR three channel flips and add SIMD (thanks
                           to Ryan Salsbury), fix for sub-rect resizes, use the
                           pragmas to control unrolling when they are available.
-      2.07 (2024-05-24) fix for slow final split during threaded conversions of very 
-                          wide scanlines when downsampling (caused by extra input 
-                          converting), fix for wide scanline resamples with many 
+      2.07 (2024-05-24) fix for slow final split during threaded conversions of very
+                          wide scanlines when downsampling (caused by extra input
+                          converting), fix for wide scanline resamples with many
                           splits (int overflow), fix GCC warning.
-      2.06 (2024-02-10) fix for identical width/height 3x or more down-scaling 
+      2.06 (2024-02-10) fix for identical width/height 3x or more down-scaling
                           undersampling a single row on rare resize ratios (about 1%).
       2.05 (2024-02-07) fix for 2 pixel to 1 pixel resizes with wrap (thanks Aras),
                         fix for output callback (thanks Julien Koenen).
@@ -465,7 +468,7 @@ typedef int64_t  stbir_int64;
 
 // we use this type for high precision floating point work - it's normally just a double
 //   but you can define it to float, if you don't have double support (some old embedded
-//   platforms). 
+//   platforms).
 #ifndef stbir_real
 #define stbir_real double
 #endif
@@ -1322,7 +1325,7 @@ static stbir__inline stbir_uint8 stbir__linear_to_srgb_uchar(float in)
 #define STBIR_INPUT_CALLBACK_PADDING 16
 
 #ifdef _M_IX86_FP
-#if ( _M_IX86_FP >= 2 ) 
+#if ( _M_IX86_FP >= 2 )
 #ifndef STBIR_SSE
 #define STBIR_SSE
 #endif
@@ -1339,7 +1342,7 @@ static stbir__inline stbir_uint8 stbir__linear_to_srgb_uchar(float in)
   #ifndef STBIR_SSE2
     #define STBIR_SSE2
   #endif
-  // AVX-512: the foundation plus the byte/word (BW) and 128/256-bit (VL) extensions. /arch:AVX512 on microsoft, 
+  // AVX-512: the foundation plus the byte/word (BW) and 128/256-bit (VL) extensions. /arch:AVX512 on microsoft,
   //   -mavx512f -mavx512bw -mavx512vl (or -march=x86-64-v4) on clang and gcc. Also implies AVX2
   #if ( defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512VL__) ) || defined(STBIR_AVX512)
     #ifdef STBIR_NO_AVX512
@@ -1407,18 +1410,18 @@ static stbir__inline stbir_uint8 stbir__linear_to_srgb_uchar(float in)
   #define STBIR_STREAMOUT_PTR( star ) star __restrict
   #define STBIR_NO_UNROLL( ptr ) __assume(ptr) // this oddly keeps msvc from unrolling a loop
   #if _MSC_VER >= 1900
-    #define STBIR_NO_UNROLL_LOOP_START __pragma(loop( no_vector )) 
+    #define STBIR_NO_UNROLL_LOOP_START __pragma(loop( no_vector ))
   #else
-    #define STBIR_NO_UNROLL_LOOP_START 
+    #define STBIR_NO_UNROLL_LOOP_START
   #endif
 #elif defined( __clang__ )
   #define STBIR_STREAMOUT_PTR( star ) star __restrict__
-  #define STBIR_NO_UNROLL( ptr ) __asm__ (""::"r"(ptr)) 
+  #define STBIR_NO_UNROLL( ptr ) __asm__ (""::"r"(ptr))
   #if ( __clang_major__ >= 4 ) || ( ( __clang_major__ >= 3 ) && ( __clang_minor__ >= 5 ) )
     #define STBIR_NO_UNROLL_LOOP_START _Pragma("clang loop unroll(disable)") _Pragma("clang loop vectorize(disable)")
   #else
     #define STBIR_NO_UNROLL_LOOP_START
-  #endif 
+  #endif
 #elif defined( __GNUC__ )
   #define STBIR_STREAMOUT_PTR( star ) star __restrict__
   #define STBIR_NO_UNROLL( ptr ) __asm__ (""::"r"(ptr))
@@ -1811,7 +1814,7 @@ static stbir__inline stbir_uint8 stbir__linear_to_srgb_uchar(float in)
 
     static __m256i stbir_00112233 = { STBIR__CONST_4d_32i( 0, 0, 1, 1 ), STBIR__CONST_4d_32i( 2, 2, 3, 3 ) };
     #define stbir__simdf8_0123to00112233( out, in ) (out) = _mm256_permutevar_ps ( in, stbir_00112233 )
-    #define stbir__simdf8_add4( out, a8, b ) (out) = _mm256_add_ps( a8,  _mm256_insertf128_ps( _mm256_setzero_ps(), b, 0 ) )   
+    #define stbir__simdf8_add4( out, a8, b ) (out) = _mm256_add_ps( a8,  _mm256_insertf128_ps( _mm256_setzero_ps(), b, 0 ) )
 
     static __m256i stbir_load6 = { STBIR__CONST_4_32i( 0x80000000 ), STBIR__CONST_4d_32i(  0x80000000,  0x80000000, 0, 0 ) };
     #define stbir__simdf8_load6z( out, ptr ) (out) = _mm256_maskload_ps( ptr, stbir_load6 )
@@ -3709,7 +3712,7 @@ static void stbir__insert_coeff( stbir__contributors * contribs, float * coeffs,
     if ( new_pixel < contribs->n0 ) // before the front?
     {
       if ( ( contribs->n1 - new_pixel + 1 ) <= max_width )
-      { 
+      {
         int j, o = contribs->n0 - new_pixel;
         for ( j = contribs->n1 - contribs->n0 ; j >= 0 ; j-- )
           coeffs[ j + o ] = coeffs[ j ];
@@ -4031,7 +4034,7 @@ static void stbir__pack_column_entries( int num_entries, float * coefficients, i
 
 // the horizontal kernels read a fixed number of pixels from each contributor's n0 (see stbir__horizontal_read_extent),
 //   so contributors near the right edge get moved back (zero weights in front) to keep those reads inside the
-//   decoded range. 
+//   decoded range.
 static void stbir__clip_contributor_reads( int num_contributors, stbir__contributors* contributors, float * coefficients, int stride, int widest, int row0, int row1 )
 {
   int row_end = row1 + 1;
@@ -4096,7 +4099,7 @@ static int stbir__pack_coefficients( int num_contributors, stbir__contributors* 
 }
 
 // For polyphase resizing (rational scale resizing), there is a ton of coefficent sharing across the
-//   horizontal scanline. We store the data like this (you need the pro and epi for clamp modes): 
+//   horizontal scanline. We store the data like this (you need the pro and epi for clamp modes):
 //     [ prologue scanline coeffs ][ big run of repeating coeffs ][ epilogue scanline coeffs ]
 
 // Bounds on how many outputs at each edge have taps outside the image (before folding), from the filter geometry.
@@ -4143,7 +4146,7 @@ static void stbir__polyphase_edge_bounds( stbir__sampler const * samp, void * us
 }
 
 // for polyphase (rational) scales, we want to unroll the sharing a bit just so we aren't
-//   constantly breaking out of a tight loop to back up the coeff sharing. 
+//   constantly breaking out of a tight loop to back up the coeff sharing.
 #define STBIR__POLYPHASE_MIN_BLOCK 256
 
 // decide whether this (gather) sampler shares its polyphase coefficient sets, and size its tables accordingly.
@@ -4193,7 +4196,7 @@ static void stbir__plan_polyphase_sharing( stbir__sampler * samp, int reads_get_
 }
 
 // the shared layout keeps contributors for just the outputs that have their own coefficient sets, in set order:
-//   [ P prologue outputs ][ block outputs ][ E epilogue outputs ]. 
+//   [ P prologue outputs ][ block outputs ][ E epilogue outputs ].
 static void stbir__shared_output_range( stbir__sampler const * samp, int x, int * n0, int * n1 )
 {
   int prologue = samp->shared_prologue;
@@ -5172,7 +5175,7 @@ static void stbir__simple_flip_3ch( float * decode_buffer, ptrdiff_t width_times
 
 #ifdef STBIR_SIMD
     #ifdef stbir__simdf_swiz2 // do we have two argument swizzles?
-      end_decode -= 12; 
+      end_decode -= 12;
       STBIR_NO_UNROLL_LOOP_START
       while( decode <= end_decode )
       {
@@ -5183,13 +5186,13 @@ static void stbir__simple_flip_3ch( float * decode_buffer, ptrdiff_t width_times
         stbir__simdf_load( b, decode+4 );
         stbir__simdf_load( c, decode+8 );
 
-        na = stbir__simdf_swiz2( a, b, 2, 1, 0, 5 );   
-        b  = stbir__simdf_swiz2( a, b, 4, 3, 6, 7 );   
-        nb = stbir__simdf_swiz2( b, c, 0, 1, 4, 3 );   
-        c  = stbir__simdf_swiz2( b, c, 2, 7, 6, 5 );   
+        na = stbir__simdf_swiz2( a, b, 2, 1, 0, 5 );
+        b  = stbir__simdf_swiz2( a, b, 4, 3, 6, 7 );
+        nb = stbir__simdf_swiz2( b, c, 0, 1, 4, 3 );
+        c  = stbir__simdf_swiz2( b, c, 2, 7, 6, 5 );
 
         stbir__simdf_store( decode, na );
-        stbir__simdf_store( decode+4, nb ); 
+        stbir__simdf_store( decode+4, nb );
         stbir__simdf_store( decode+8, c );
         decode += 12;
       }
@@ -5211,18 +5214,18 @@ static void stbir__simple_flip_3ch( float * decode_buffer, ptrdiff_t width_times
         stbir__simdf_load( f, decode+15 );
         stbir__simdf_load( g, decode+18 );
 
-        a = stbir__simdf_swiz( a, 2, 1, 0, 3 );   
-        b = stbir__simdf_swiz( b, 2, 1, 0, 3 );   
-        c = stbir__simdf_swiz( c, 2, 1, 0, 3 );   
-        d = stbir__simdf_swiz( d, 2, 1, 0, 3 );   
-        e = stbir__simdf_swiz( e, 2, 1, 0, 3 );   
-        f = stbir__simdf_swiz( f, 2, 1, 0, 3 );   
-        g = stbir__simdf_swiz( g, 2, 1, 0, 3 );   
+        a = stbir__simdf_swiz( a, 2, 1, 0, 3 );
+        b = stbir__simdf_swiz( b, 2, 1, 0, 3 );
+        c = stbir__simdf_swiz( c, 2, 1, 0, 3 );
+        d = stbir__simdf_swiz( d, 2, 1, 0, 3 );
+        e = stbir__simdf_swiz( e, 2, 1, 0, 3 );
+        f = stbir__simdf_swiz( f, 2, 1, 0, 3 );
+        g = stbir__simdf_swiz( g, 2, 1, 0, 3 );
 
-        // stores overlap, need to be in order, 
+        // stores overlap, need to be in order,
         stbir__simdf_store( decode,    a );
         i21 = decode[21];
-        stbir__simdf_store( decode+3,  b ); 
+        stbir__simdf_store( decode+3,  b );
         i23 = decode[23];
         stbir__simdf_store( decode+6,  c );
         stbir__simdf_store( decode+9,  d );
@@ -5284,7 +5287,7 @@ static void stbir__decode_scanline(stbir__info const * stbir_info, int n, float 
   stbir_edge edge_vertical = stbir_info->vertical.edge;
   int input_full_size = stbir_info->horizontal.scale_info.input_full_size;
   int row = stbir__edge_wrap(edge_vertical, n, stbir_info->vertical.scale_info.input_full_size);
-  const void* input_plane_data = ( (char *) stbir_info->input_data ) + (ptrdiff_t)( row * stbir_info->input_stride_bytes );  
+  const void* input_plane_data = ( (char *) stbir_info->input_data ) + (ptrdiff_t)( row * stbir_info->input_stride_bytes );
   float * full_decode_buffer = output_buffer - (ptrdiff_t)slice->in_n0 * effective_channels;  // decode buffer is indexed in input pixel space, so back it up to input pixel zero (the products are 64-bit: a tile of a huge input can start past 2^31 / channels)
   float * last_decoded = output_buffer;
   int run_n0[3], run_n1[3], run_input_x[3];
@@ -5819,7 +5822,7 @@ static void stbir__decode_scanline(stbir__info const * stbir_info, int n, float 
     stbir__simdf_0123to0011( t, t );                 \
     stbir__simdf_mult( t, t, d );                    \
     stbir__simdf8_add4( tot0, tot0, t ); }
- 
+
 #define stbir__2_coeff_remnant( ofs )                \
     { stbir__simdf t;                                \
     stbir__simdf_load2( t, hc + (ofs) );             \
@@ -7458,7 +7461,7 @@ static float* stbir__get_ring_buffer_scanline(stbir__info const * stbir_info, st
   return stbir__get_ring_buffer_entry( stbir_info, split_info, ring_buffer_index );
 }
 
-// the horizontal pass over one slice's output pixels. 
+// the horizontal pass over one slice's output pixels.
 static void stbir__resample_horizontal_gather(stbir__info const * stbir_info, float* output_buffer, float const * input_buffer, stbir__column_slice const * slice STBIR_ONLY_PROFILE_GET_SPLIT_INFO )
 {
   stbir__sampler const * horizontal = &stbir_info->horizontal;
@@ -7558,7 +7561,7 @@ static void stbir__resample_vertical_gather(stbir__info const * stbir_info, stbi
   {
     // Now resample the gathered vertical data in the horizontal axis into the encode buffer
     decode_buffer[ width_times_channels ] = 0.0f; // clear two over for horizontals with a remnant of 3
-    decode_buffer[ width_times_channels+1 ] = 0.0f; 
+    decode_buffer[ width_times_channels+1 ] = 0.0f;
     stbir__resample_horizontal_gather(stbir_info, encode_buffer, decode_buffer, slice  STBIR_ONLY_PROFILE_SET_SPLIT_INFO );
   }
 
@@ -7797,7 +7800,7 @@ static void stbir__vertical_scatter_loop( stbir__info const * stbir_info, stbir_
   {
     float * decode_buffer = stbir__get_ring_buffer_entry( stbir_info, split_info, y );
     decode_buffer[ width_times_channels ] = 0.0f; // clear two over for horizontals with a remnant of 3
-    decode_buffer[ width_times_channels+1 ] = 0.0f; 
+    decode_buffer[ width_times_channels+1 ] = 0.0f;
     decode_buffer[0] = STBIR__FLOAT_EMPTY_MARKER; // only used on scatter
   }
 
@@ -7929,24 +7932,24 @@ static void stbir__set_sampler(stbir__sampler * samp, stbir_filter filter, stbir
   samp->coefficient_width = stbir__get_coefficient_width(samp, samp->is_gather, user_data);
 
   // filter_pixel_width is the conservative size in pixels of input that affect an output pixel.
-  //   In rare cases (only with 2 pix to 1 pix with the default filters), it's possible that the 
-  //   filter will extend before or after the scanline beyond just one extra entire copy of the 
-  //   scanline (we would hit the edge twice). We don't let you do that, so we clamp the total 
-  //   width to 3x the total of input pixel (once for the scanline, once for the left side 
-  //   overhang, and once for the right side). We only do this for edge mode, since the other 
+  //   In rare cases (only with 2 pix to 1 pix with the default filters), it's possible that the
+  //   filter will extend before or after the scanline beyond just one extra entire copy of the
+  //   scanline (we would hit the edge twice). We don't let you do that, so we clamp the total
+  //   width to 3x the total of input pixel (once for the scanline, once for the left side
+  //   overhang, and once for the right side). We only do this for edge mode, since the other
   //   modes can just re-edge clamp back in again.
   if ( edge == STBIR_EDGE_WRAP )
-    if ( ( samp->filter_pixel_width / 3 ) > scale_info->input_full_size )  
+    if ( ( samp->filter_pixel_width / 3 ) > scale_info->input_full_size )
       samp->filter_pixel_width = scale_info->input_full_size * 3;
 
   // This is how much to expand buffers to account for filters seeking outside
   // the image boundaries.
   samp->filter_pixel_margin = samp->filter_pixel_width / 2;
-  
-  // filter_pixel_margin is the amount that this filter can overhang on just one side of either 
-  //   end of the scanline (left or the right). Since we only allow you to overhang 1 scanline's 
-  //   worth of pixels, we clamp this one side of overhang to the input scanline size. Again, 
-  //   this clamping only happens in rare cases with the default filters (2 pix to 1 pix). 
+
+  // filter_pixel_margin is the amount that this filter can overhang on just one side of either
+  //   end of the scanline (left or the right). Since we only allow you to overhang 1 scanline's
+  //   worth of pixels, we clamp this one side of overhang to the input scanline size. Again,
+  //   this clamping only happens in rare cases with the default filters (2 pix to 1 pix).
   if ( edge == STBIR_EDGE_WRAP )
     if ( samp->filter_pixel_margin > scale_info->input_full_size )
       samp->filter_pixel_margin = scale_info->input_full_size;
@@ -8192,7 +8195,9 @@ static stbir__horizontal_gather_channels_func ** stbir__horizontal_gather_period
 
 // debug overrides (the tests set these; they are statics, so per translation unit): 0 = off
 static int stbir__force_vertical_first = 0;    // 1 = horizontal first, 2 = vertical first (dotimings, refcheck -vfirst)
+#ifdef STBIR__REPORT_VERTICAL_FIRST            // written by every build, so only for a test that builds on one thread at a time
 static int stbir__chose_vertical_first = 0;    // (read only) what the cost model picked for the last build
+#endif
 static int stbir__split_mode = 0;              // 1 = row bands only, 2 = column groups only (refcheck_threads -row_split / -colsplit)
 static int stbir__split_force_cols = 0;        // force this many column groups, the bands are splits / this (refcheck_threads -grid)
 static int stbir__column_slices = 0;           // force this many column slices instead of the L2 fit (refcheck_time cfg N:)
@@ -8288,8 +8293,10 @@ static int stbir__should_do_vertical_first( int channel_index, int horizontal_fi
   vertical_first = stbir__products_le( vertical_taps * vertical_output, ( horizontal_input - horizontal_output ) * 1000,
                                        cost_ratio * ( horizontal_input + horizontal_output ), vertical_input - vertical_output );
 
-  // the test hook: report the choice, and let the tests force it
+  // the test hooks: report the choice (when a test asks for it), and let the tests force it
+  #ifdef STBIR__REPORT_VERTICAL_FIRST
   stbir__chose_vertical_first = vertical_first;
+  #endif
   if ( stbir__force_vertical_first )
     vertical_first = ( stbir__force_vertical_first == 2 ) ? 1 : 0;
 
@@ -8722,7 +8729,7 @@ static void stbir__build_column_slices( stbir__info * info, int slice_columns, i
   STBIR_ASSERT( slice_index == info->num_column_slices );
 }
 
-// split s is row band ( s / split_cols ) of column group ( s % split_cols ). 
+// split s is row band ( s / split_cols ) of column group ( s % split_cols ).
 static void stbir__setup_split_grid( stbir__info * info, int split_cols, int split_rows )
 {
   int r, c, next = 0;
@@ -9202,8 +9209,8 @@ static stbir__info * stbir__alloc_internal_mem_and_build_samplers( stbir__sample
   }
 }
 
-// 4K aliasing avoidance: each internal buffer has a page of slack and is placed half a page from the buffer 
-//   that streams into it - input -> decode -> ring -> vertical buffer (horizontal first), 
+// 4K aliasing avoidance: each internal buffer has a page of slack and is placed half a page from the buffer
+//   that streams into it - input -> decode -> ring -> vertical buffer (horizontal first),
 //   input -> ring -> decode -> vertical buffer (vertical first).
 static size_t stbir__4K_alias_place( void * alloc, size_t want )
 {
@@ -9500,7 +9507,7 @@ static int stbir__real_to_fraction( stbir_real f, stbir_real tolerance, stbir_ui
 }
 
 // try to find approximation that stays under the drift value: the far edge of the output moves by less than
-//   1 / STBIR__POLYPHASE_DRIFT_DIV of an output pixel 
+//   1 / STBIR__POLYPHASE_DRIFT_DIV of an output pixel
 #define STBIR__POLYPHASE_DRIFT_DIV 8192
 static void stbir__approximate_polyphase( stbir_uint64 numer, stbir_uint64 denom, stbir_uint64 outputs, stbir_uint64 * out_numer, stbir_uint64 * out_denom, int * out_drift_in_pixels )
 {
@@ -10114,7 +10121,7 @@ static void * stbir_quick_resize_helper( const void *input_pixels , int input_w 
   {
     size_t size;
     char * ptr;
-  
+
     size = (size_t)positive_output_stride_in_bytes * (size_t)output_h;
     if ( size == 0 )
       return 0;
@@ -10158,8 +10165,8 @@ STBIRDEF unsigned char * stbir_resize_uint8_linear( const unsigned char *input_p
                                                           unsigned char *output_pixels, int output_w, int output_h, stbir_int64 output_stride_in_bytes,
                                                           stbir_pixel_layout pixel_layout )
 {
-  return (unsigned char *) stbir_quick_resize_helper( input_pixels , input_w , input_h, input_stride_in_bytes, 
-                                                      output_pixels, output_w, output_h, output_stride_in_bytes, 
+  return (unsigned char *) stbir_quick_resize_helper( input_pixels , input_w , input_h, input_stride_in_bytes,
+                                                      output_pixels, output_w, output_h, output_stride_in_bytes,
                                                       pixel_layout, STBIR_TYPE_UINT8, STBIR_EDGE_CLAMP, STBIR_FILTER_DEFAULT );
 }
 
@@ -10167,8 +10174,8 @@ STBIRDEF unsigned char * stbir_resize_uint8_srgb( const unsigned char *input_pix
                                                         unsigned char *output_pixels, int output_w, int output_h, stbir_int64 output_stride_in_bytes,
                                                         stbir_pixel_layout pixel_layout )
 {
-  return (unsigned char *) stbir_quick_resize_helper( input_pixels , input_w , input_h, input_stride_in_bytes, 
-                                                      output_pixels, output_w, output_h, output_stride_in_bytes, 
+  return (unsigned char *) stbir_quick_resize_helper( input_pixels , input_w , input_h, input_stride_in_bytes,
+                                                      output_pixels, output_w, output_h, output_stride_in_bytes,
                                                       pixel_layout, STBIR_TYPE_UINT8_SRGB, STBIR_EDGE_CLAMP, STBIR_FILTER_DEFAULT );
 }
 
@@ -10177,8 +10184,8 @@ STBIRDEF float * stbir_resize_float_linear( const float *input_pixels , int inpu
                                                   float *output_pixels, int output_w, int output_h, stbir_int64 output_stride_in_bytes,
                                                   stbir_pixel_layout pixel_layout )
 {
-  return (float *) stbir_quick_resize_helper( input_pixels , input_w , input_h, input_stride_in_bytes, 
-                                              output_pixels, output_w, output_h, output_stride_in_bytes, 
+  return (float *) stbir_quick_resize_helper( input_pixels , input_w , input_h, input_stride_in_bytes,
+                                              output_pixels, output_w, output_h, output_stride_in_bytes,
                                               pixel_layout, STBIR_TYPE_FLOAT, STBIR_EDGE_CLAMP, STBIR_FILTER_DEFAULT  );
 }
 
@@ -10188,8 +10195,8 @@ STBIRDEF void * stbir_resize( const void *input_pixels , int input_w , int input
                                     stbir_pixel_layout pixel_layout, stbir_datatype data_type,
                                     stbir_edge edge, stbir_filter filter )
 {
-  return (void *) stbir_quick_resize_helper( input_pixels , input_w , input_h, input_stride_in_bytes, 
-                                             output_pixels, output_w, output_h, output_stride_in_bytes, 
+  return (void *) stbir_quick_resize_helper( input_pixels , input_w , input_h, input_stride_in_bytes,
+                                             output_pixels, output_w, output_h, output_stride_in_bytes,
                                              pixel_layout, data_type, edge, filter  );
 }
 
